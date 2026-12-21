@@ -566,9 +566,6 @@ MOD_EXPORT ModResult mod_initialize(ModError*) {
     return MOD_OK;
 }
 
-    return MOD_OK;
-}
-
 MOD_EXPORT ModResult mod_update(ModError*) {
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link) return MOD_OK;
