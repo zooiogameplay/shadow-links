@@ -2,8 +2,6 @@
 #include "mods/svc/hook.hpp"
 #include "mods/svc/log.hpp"
 
-#include "JSystem/J3DGraphAnimator/J3DModel.h"
-#include "JSystem/J3DGraphLoader/J3DModelLoader.h"
 #include "d/actor/d_a_alink.h"
 #include "d/d_com_inf_game.h"
 #include "d/d_kankyo.h"
@@ -15,11 +13,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <cstring>
-#include <fstream>
-#include <malloc.h>
-#include <new>
-#include <string>
 #include <vector>
 
 DEFINE_MOD();
@@ -68,79 +61,8 @@ struct LinkClone {
 static LinkClone g_clones[MAX_CLONES];
 static bool g_c_left_was_pressed = false;
 
-static J3DModel* g_dark_body_model = nullptr;
-static J3DModel* g_dark_head_model = nullptr;
-static J3DModel* g_dark_face_model = nullptr;
-static J3DModel* g_dark_hand_model = nullptr;
-static bool g_models_checked = false;
-
 DEFINE_HOOK(&daAlink_c::draw, LinkDraw);
 DEFINE_HOOK(&daAlink_c::execute, LinkExecute);
-
-static J3DModel* load_bmd_from_appdata(const char* filename) {
-    std::vector<std::string> paths;
-
-    const char* appdata = std::getenv("APPDATA");
-    if (appdata) {
-        paths.push_back(std::string(appdata) + "\\TwilitRealm\\Dusklight\\mods\\dark_link\\" + filename);
-        paths.push_back(std::string(appdata) + "\\Dusklight\\mods\\dark_link\\" + filename);
-        paths.push_back(std::string(appdata) + "\\Kamilink\\LazyTweaks\\mods\\dark_link\\" + filename);
-    }
-
-    const char* localappdata = std::getenv("LOCALAPPDATA");
-    if (localappdata) {
-        paths.push_back(std::string(localappdata) + "\\TwilitRealm\\Dusklight\\mods\\dark_link\\" + filename);
-        paths.push_back(std::string(localappdata) + "\\Dusklight\\mods\\dark_link\\" + filename);
-        paths.push_back(std::string(localappdata) + "\\Kamilink\\LazyTweaks\\mods\\dark_link\\" + filename);
-    }
-
-    paths.push_back(std::string("mods/dark_link/") + filename);
-    paths.push_back(std::string("dark_link/") + filename);
-
-    for (const auto& p : paths) {
-        std::ifstream file(p, std::ios::binary | std::ios::ate);
-        if (!file.is_open()) continue;
-
-        std::streamsize size = file.tellg();
-        if (size <= 0) continue;
-        file.seekg(0, std::ios::beg);
-
-        u8* buf = static_cast<u8*>(_aligned_malloc(static_cast<size_t>(size), 32));
-        if (!buf) continue;
-
-        if (!file.read(reinterpret_cast<char*>(buf), size)) {
-            _aligned_free(buf);
-            continue;
-        }
-
-        J3DModelData* model_data = J3DModelLoaderDataBase::load(buf, 0x04000000);
-        if (!model_data) {
-            model_data = J3DModelLoaderDataBase::load(buf, 0x240000);
-        }
-
-        if (model_data) {
-            // Aloca J3DModel na heap padrão do Windows (std::nothrow) — nunca estoura a SolidHeap do GameCube!
-            J3DModel* mdl = new (std::nothrow) J3DModel(model_data, 0, 1);
-            if (mdl) {
-                mods::log::info("Modelo Dark Link carregado com sucesso de: {}", p.c_str());
-                return mdl;
-            }
-        }
-        _aligned_free(buf);
-    }
-
-    return nullptr;
-}
-
-static void ensure_dark_models_appdata() {
-    if (g_models_checked) return;
-    g_models_checked = true;
-
-    g_dark_body_model = load_bmd_from_appdata("dark_body.bmd");
-    g_dark_head_model = load_bmd_from_appdata("dark_head.bmd");
-    g_dark_face_model = load_bmd_from_appdata("dark_face.bmd");
-    g_dark_hand_model = load_bmd_from_appdata("dark_hand.bmd");
-}
 
 static int get_active_clone_count() {
     int count = 0;
@@ -258,25 +180,6 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
 
     return nullptr;
 }
-static void draw_dark_part_appdata(J3DModel* part, J3DModel* ref_link, MtxP mtx, dKy_tevstr_c* tev) {
-    if (!part) return;
-
-    part->setBaseTRMtx(mtx);
-    part->calc();
-
-    if (ref_link && part->getModelData() && ref_link->getModelData()) {
-        u16 src_j = ref_link->getModelData()->getJointNum();
-        u16 dst_j = part->getModelData()->getJointNum();
-        u16 cnt = (src_j < dst_j) ? src_j : dst_j;
-        for (u16 j = 0; j < cnt; ++j) {
-            MTXCopy(ref_link->getAnmMtx(j), part->getAnmMtx(j));
-        }
-    }
-
-    g_env_light.setLightTevColorType_MAJI(part, tev);
-    mDoExt_modelEntryDL(part);
-}
-
 static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link || get_active_clone_count() == 0) {
@@ -343,11 +246,6 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
 
         Mtx clone_root_mtx;
         MTXCopy(mDoMtx_stack_c::get(), clone_root_mtx);
-
-        if (g_dark_body_model) draw_dark_part_appdata(g_dark_body_model, link->mpLinkModel, clone_root_mtx, &clone.tev_str);
-        if (g_dark_face_model) draw_dark_part_appdata(g_dark_face_model, link->mpLinkModel, clone_root_mtx, &clone.tev_str);
-        if (g_dark_head_model) draw_dark_part_appdata(g_dark_head_model, link->mpLinkModel, clone_root_mtx, &clone.tev_str);
-        if (g_dark_hand_model) draw_dark_part_appdata(g_dark_hand_model, link->mpLinkModel, clone_root_mtx, &clone.tev_str);
 
         if (link->mSwordModel) {
             mDoMtx_stack_c::copy(clone_root_mtx);
@@ -448,8 +346,6 @@ MOD_EXPORT ModResult mod_update(ModError*) {
         return MOD_OK;
     }
 
-    ensure_dark_models_appdata();
-
     bool pressed_now = is_c_left_pressed();
     if (pressed_now && !g_c_left_was_pressed) {
         spawn_single_clone(link);
@@ -516,25 +412,29 @@ MOD_EXPORT ModResult mod_update(ModError*) {
 
             if (dist > CLONE_ATTACK_RANGE) {
                 clone.is_guarding = false;
-clone.is_moving = true;
-if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
-clone.roll_timer = CLONE_ROLL_DURATION;
-clone.roll_cooldown = 28;
-link->seStartSystem(Z2SE_AL_V_SOTOMO_ROLL);
-}
-float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
-clone.pos.x += (dx / dist) * current_speed;
-clone.pos.z += (dz / dist) * current_speed;
-} else {
-if (dist > 95.0f) {
-clone.pos.x += (dx / dist) * (CLONE_RUN_SPEED * 0.5f);
-clone.pos.z += (dz / dist) * (CLONE_RUN_SPEED * 0.5f);
-}
-if (clone.attack_timer > 0 && !clone.is_guarding && (std::rand() % 100) < 20) {
-clone.is_guarding = true;
-clone.guard_timer = CLONE_GUARD_DURATION;
-}
-if (dist < 90.0f && clone.hurt_cooldown == 0 && clone.roll_timer == 0) {
+                clone.is_moving = true;
+
+                if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
+                    clone.roll_timer = CLONE_ROLL_DURATION;
+                    clone.roll_cooldown = 28;
+                    link->seStartSystem(Z2SE_AL_V_SOTOMO_ROLL);
+                }
+
+                float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
+                clone.pos.x += (dx / dist) * current_speed;
+                clone.pos.z += (dz / dist) * current_speed;
+            } else {
+                if (dist > 95.0f) {
+                    clone.pos.x += (dx / dist) * (CLONE_RUN_SPEED * 0.5f);
+                    clone.pos.z += (dz / dist) * (CLONE_RUN_SPEED * 0.5f);
+                }
+
+                if (clone.attack_timer > 0 && !clone.is_guarding && (std::rand() % 100) < 20) {
+                    clone.is_guarding = true;
+                    clone.guard_timer = CLONE_GUARD_DURATION;
+                }
+
+                if (dist < 90.0f && clone.hurt_cooldown == 0 && clone.roll_timer == 0) {
 if (clone.is_guarding && dComIfGs_getSelectEquipShield() != dItemNo_NONE_e) {
 link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
 clone.hurt_cooldown = 28;
