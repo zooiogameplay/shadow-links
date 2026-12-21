@@ -17,8 +17,8 @@ IMPORT_SERVICE(HookService, svc_hook);
 // =========================================================================
 // CONFIGURAÇÕES DO MOD (Você pode alterar esses números aqui quando quiser)
 // =========================================================================
-static constexpr int MAX_CLONES = 7;          // Máximo de clones simultâneos (1 a 7)
-static constexpr int CLONE_HEARTS = 16;       // Vida em corações
+static constexpr int MAX_CLONES = 7;                  // Máximo de clones simultâneos (1 a 7)
+static constexpr int CLONE_HEARTS = 16;               // Vida em corações
 static constexpr int CLONE_MAX_HP = CLONE_HEARTS * 4; // 64 HP internos (4 por coração)
 
 struct LinkClone {
@@ -35,8 +35,8 @@ static std::vector<LinkClone> g_clones;
 static bool g_c_left_was_pressed = false;
 
 static bool is_c_left_pressed() {
-    // Lê tanto o D-Pad Esquerdo quanto o C-Stick para a esquerda (mapeamento Xbox)
-    bool dpad_left = (mDoCPd_c::getTrig(0) & CButton::DPAD_LEFT) != 0;
+    // Lê tanto o D-Pad Esquerdo (PAD_BUTTON_LEFT) quanto o C-Stick para a esquerda
+    bool dpad_left = (mDoCPd_c::getTrig(0) & PAD_BUTTON_LEFT) != 0;
     bool cstick_left = (mDoCPd_c::getSubStickX(0) < -0.6f);
     return dpad_left || cstick_left;
 }
@@ -78,7 +78,6 @@ MOD_EXPORT ModResult mod_initialize(ModError*) {
 MOD_EXPORT ModResult mod_update(ModError*) {
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link) {
-        // Limpa os clones se sair do gameplay ou trocar de cena sem jogador ativo
         if (!g_clones.empty()) {
             g_clones.clear();
         }
