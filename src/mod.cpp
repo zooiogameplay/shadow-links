@@ -402,7 +402,7 @@ MOD_EXPORT ModResult mod_update(ModError*) {
                             enemy->health = std::max(0, enemy->health - exact_player_damage);
                             enemy->speedF = -18.0f;
                             enemy->speed.y = 12.0f;
-                            link->seStartSystem(Z2SE_HIT_SWORD_S);
+                            link->seStartSystem(Z2SE_HIT_SWORD);
                             if (enemy->health == 0) {
                                 fopAcM_delete(target);
                             }
