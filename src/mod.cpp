@@ -27,6 +27,7 @@ static constexpr float CLONE_RUN_SPEED = 17.5f;
 static constexpr float CLONE_ROLL_SPEED = 26.0f;
 static constexpr float CLONE_ROLL_DIST = 310.0f;
 static constexpr float CLONE_ATTACK_RANGE = 165.0f;
+static constexpr float CLONE_STOP_DIST = 128.0f;
 static constexpr int CLONE_ATTACK_COOLDOWN = 28;
 static constexpr int CLONE_ROLL_DURATION = 15;
 static constexpr int CLONE_GUARD_DURATION = 22;
@@ -86,7 +87,6 @@ static int get_link_exact_sword_damage() {
     return 1;
 }
 
-// Responde exclusivamente ao botão C-Esquerdo / D-Pad Esquerdo (ignora analógico direito)
 static bool is_c_left_pressed() {
     u32 trig = mDoCPd_c::getTrig(0);
     u32 hold = mDoCPd_c::getHold(0);
@@ -117,12 +117,10 @@ static CloneMoveType choose_clone_technique(int unlocked_skills) {
 
 static void spawn_single_clone(daAlink_c* link) {
     int slot = -1;
-    int active_count = 0;
     for (int i = 0; i < MAX_CLONES; ++i) {
-        if (g_clones[i].active && g_clones[i].hp > 0) {
-            active_count++;
-        } else if (slot == -1) {
+        if (!g_clones[i].active || g_clones[i].hp <= 0) {
             slot = i;
+            break;
         }
     }
 
@@ -142,7 +140,6 @@ static void spawn_single_clone(daAlink_c* link) {
     clone.is_moving = false;
     clone.current_move = MOVE_BASIC_SLASH;
 
-    // Espalha cada um dos até 7 clones em leque ao redor do Link para ficarem bem separados
     float side_sign = (slot % 2 == 0) ? 1.0f : -1.0f;
     float side_dist = 110.0f + 55.0f * (float)(slot / 2);
     float back_dist = -45.0f * (float)(slot / 2);
@@ -182,35 +179,17 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
 
     return nullptr;
 }
-static void on_link_draw_post(ModContext*, void*, void*, void*) {
+// Não toca em mpLinkModel para a cabeça, mão e espada do seu Link NUNCA sumirem, mesmo com 7 clones!
+static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link || get_active_clone_count() == 0) {
-        return;
+        return HOOK_CONTINUE;
     }
 
-    Mtx orig_body_mtx, orig_sword_mtx, orig_sheath_mtx, orig_shield_mtx;
-    if (link->mpLinkModel)  MTXCopy(link->mpLinkModel->getBaseTRMtx(), orig_body_mtx);
+    Mtx orig_sword_mtx, orig_sheath_mtx, orig_shield_mtx;
     if (link->mSwordModel)  MTXCopy(link->mSwordModel->getBaseTRMtx(), orig_sword_mtx);
     if (link->mSheathModel) MTXCopy(link->mSheathModel->getBaseTRMtx(), orig_sheath_mtx);
     if (link->mShieldModel) MTXCopy(link->mShieldModel->getBaseTRMtx(), orig_shield_mtx);
-
-    J3DGXColorS10 dark_tint;
-    dark_tint.r = -115;
-    dark_tint.g = -115;
-    dark_tint.b = -105;
-    dark_tint.a = 0;
-
-    J3DGXColorS10 hurt_tint;
-    hurt_tint.r = 140;
-    hurt_tint.g = -90;
-    hurt_tint.b = -90;
-    hurt_tint.a = 0;
-
-    J3DGXColorS10 normal_tint;
-    normal_tint.r = 0;
-    normal_tint.g = 0;
-    normal_tint.b = 0;
-    normal_tint.a = 0;
 
     for (int i = 0; i < MAX_CLONES; ++i) {
         LinkClone& clone = g_clones[i];
@@ -220,8 +199,6 @@ static void on_link_draw_post(ModContext*, void*, void*, void*) {
         if (is_hurt_flash && (clone.hurt_cooldown % 2 == 0)) {
             continue;
         }
-
-        g_env_light.settingTevStruct(0, &clone.pos, &clone.tev_str);
 
         s16 render_angle = clone.angle_y;
         s16 wobble_z = 0;
@@ -236,7 +213,6 @@ static void on_link_draw_post(ModContext*, void*, void*, void*) {
         }
 
         if (is_hurt_flash) {
-            // Animação clara de levar dano: inclina o tronco para trás, dá um pulo de recuo e pisca em vermelho
             float hurt_prog = (float)(38 - clone.hurt_cooldown) / 20.0f;
             pitch_x = -4500;
             wobble_z = 2600;
@@ -250,7 +226,7 @@ static void on_link_draw_post(ModContext*, void*, void*, void*) {
             y_offset = 22.0f * std::sin(progress * 3.14159f);
             render_angle += (s16)(progress * 65535.0f);
         } else if (is_slashing) {
-            forward_lunge = 45.0f * std::sin(slash_progress * 3.14159f);
+            forward_lunge = 35.0f * std::sin(slash_progress * 3.14159f);
             if (clone.current_move == MOVE_GREAT_SPIN) {
                 render_angle += (s16)(slash_progress * 65535.0f);
             } else if (clone.current_move == MOVE_HELM_SPLITTER) {
@@ -270,14 +246,6 @@ static void on_link_draw_post(ModContext*, void*, void*, void*) {
 
         Mtx clone_root_mtx;
         MTXCopy(mDoMtx_stack_c::get(), clone_root_mtx);
-
-        if (link->mpLinkModel) {
-            link->mpLinkModel->setBaseTRMtx(clone_root_mtx);
-            link->setWaterDropColor(is_hurt_flash ? &hurt_tint : &dark_tint);
-            g_env_light.setLightTevColorType_MAJI(link->mpLinkModel, &clone.tev_str);
-            mDoExt_modelEntryDL(link->mpLinkModel);
-            link->setWaterDropColor(&normal_tint);
-        }
 
         if (link->mSwordModel) {
             mDoMtx_stack_c::copy(clone_root_mtx);
@@ -315,11 +283,11 @@ static void on_link_draw_post(ModContext*, void*, void*, void*) {
         }
     }
 
-    link->setWaterDropColor(&normal_tint);
-    if (link->mpLinkModel)  link->mpLinkModel->setBaseTRMtx(orig_body_mtx);
     if (link->mSwordModel)  link->mSwordModel->setBaseTRMtx(orig_sword_mtx);
     if (link->mSheathModel) link->mSheathModel->setBaseTRMtx(orig_sheath_mtx);
     if (link->mShieldModel) link->mShieldModel->setBaseTRMtx(orig_shield_mtx);
+
+    return HOOK_CONTINUE;
 }
 
 static void on_link_execute_post(ModContext*, void*, void*, void*) {
@@ -332,23 +300,22 @@ static void on_link_execute_post(ModContext*, void*, void*, void*) {
         LinkClone& clone = g_clones[i];
         if (!clone.active || clone.hp <= 0 || clone.stunned_timer > 0) continue;
 
-        // Dispara o golpe APENAS nos 2 frames exatos do corte (não empurra o inimigo só de chegar perto!)
-        if ((clone.attack_timer == CLONE_ATTACK_COOLDOWN - 6 || clone.attack_timer == CLONE_ATTACK_COOLDOWN - 7) &&
-            clone.current_move != MOVE_SHIELD_BASH) {
+        // Dispara o colisor de espada em APENAS 1 único frame do corte para não empurrar o inimigo antes da hora!
+        if (clone.attack_timer == CLONE_ATTACK_COOLDOWN - 6 && clone.current_move != MOVE_SHIELD_BASH) {
             float nx = cM_ssin(clone.angle_y);
             float nz = cM_scos(clone.angle_y);
 
             cXyz start_pos = clone.pos;
             start_pos.y += 65.0f;
             cXyz end_pos = start_pos;
-            end_pos.x += 165.0f * nx;
-            end_pos.z += 165.0f * nz;
+            end_pos.x += 170.0f * nx;
+            end_pos.z += 170.0f * nz;
 
             link->mAtCps[0].OnAtSPrmBit(1);
             link->mAtCps[0].SetAtAtp(exact_player_damage);
             link->mAtCps[0].SetAtType(daAlink_c::getSwordAtType());
             link->mAtCps[0].SetAtSpl(dCcG_At_Spl_UNK_0);
-            link->mAtCps[0].SetR(80.0f);
+            link->mAtCps[0].SetR(75.0f);
             link->mAtCps[0].SetStartEnd(start_pos, end_pos);
             dComIfG_Ccsp()->Set(&link->mAtCps[0]);
             break;
@@ -360,8 +327,8 @@ extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
     clear_all_clones();
 
-    if (mods::hook::add_post<LinkDraw>(on_link_draw_post) != MOD_OK) {
-        mods::log::error("Falha ao registrar hook post em daAlink_c::draw");
+    if (mods::hook::add_pre<LinkDraw>(on_link_draw_pre) != MOD_OK) {
+        mods::log::error("Falha ao registrar hook pre em daAlink_c::draw");
         return MOD_ERROR;
     }
 
@@ -436,33 +403,37 @@ MOD_EXPORT ModResult mod_update(ModError*) {
         if (!targets.empty()) {
             fopAc_ac_c* target = targets[current_clone_order % targets.size()];
 
-float dx = target->current.pos.x - clone.pos.x;
-float dz = target->current.pos.z - clone.pos.z;
-float dist = std::sqrt(dx * dx + dz * dz);
-clone.angle_y = cM_atan2s(dx, dz);
-if (fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
-fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
-float dist_to_link = fopAcM_searchActorDistanceXZ(link, target);
-if (dist < dist_to_link) {
-enemy->attention_info.position = clone.pos;
-enemy->shape_angle.y = cM_atan2s(-dx, -dz);
-enemy->current.angle.y = enemy->shape_angle.y;
-}
-}
-if (dist > CLONE_ATTACK_RANGE) {
-clone.is_guarding = false;
-clone.is_moving = true;
-if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
-clone.roll_timer = CLONE_ROLL_DURATION;
-clone.roll_cooldown = 28;
+            float dx = target->current.pos.x - clone.pos.x;
+            float dz = target->current.pos.z - clone.pos.z;
+            float dist = std::sqrt(dx * dx + dz * dz);
+
+            clone.angle_y = cM_atan2s(dx, dz);
+
+            if (fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
+                fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
+                float dist_to_link = fopAcM_searchActorDistanceXZ(link, target);
+                if (dist < dist_to_link) {
+                    enemy->attention_info.position = clone.pos;
+                    enemy->shape_angle.y = cM_atan2s(-dx, -dz);
+                    enemy->current.angle.y = enemy->shape_angle.y;
+                }
+            }
+
+            if (dist > CLONE_ATTACK_RANGE) {
+                clone.is_guarding = false;
+                clone.is_moving = true;
+
+                if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
+                    clone.roll_timer = CLONE_ROLL_DURATION;
+                    clone.roll_cooldown = 28;
 link->seStartSystem(Z2SE_AL_V_SOTOMO_ROLL);
 }
 float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
 clone.pos.x += (dx / dist) * current_speed;
 clone.pos.z += (dz / dist) * current_speed;
 } else {
-// Para a 105 unidades do inimigo para não empurrar nem atravessar o alvo
-if (dist > 105.0f) {
+// Para a 128 unidades de distância para nunca encostar nem empurrar o inimigo ao se aproximar!
+if (dist > CLONE_STOP_DIST) {
 clone.pos.x += (dx / dist) * (CLONE_RUN_SPEED * 0.45f);
 clone.pos.z += (dz / dist) * (CLONE_RUN_SPEED * 0.45f);
 }
@@ -470,8 +441,7 @@ if (clone.attack_timer > 0 && !clone.is_guarding && (std::rand() % 100) < 20) {
 clone.is_guarding = true;
 clone.guard_timer = CLONE_GUARD_DURATION;
 }
-// O clone agora é atingido sempre que um inimigo está no raio de combate (< 135 unidades)
-if (dist < 135.0f && clone.hurt_cooldown == 0 && clone.roll_timer == 0) {
+if (dist < 145.0f && clone.hurt_cooldown == 0 && clone.roll_timer == 0) {
 float nx = (dist > 1.0f) ? (dx / dist) : cM_ssin(clone.angle_y);
 float nz = (dist > 1.0f) ? (dz / dist) : cM_scos(clone.angle_y);
 if (clone.is_guarding && dComIfGs_getSelectEquipShield() != dItemNo_NONE_e) {
@@ -492,7 +462,6 @@ link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
 }
 }
 }
-// Dano e empurrão ocorrem apenas no frame do corte de espada
 if (clone.attack_timer == CLONE_ATTACK_COOLDOWN - 6 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
 fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
 if (!enemy->checkDeadFlg()) {
@@ -505,8 +474,8 @@ link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
 if (enemy->health > 0) {
 enemy->health = std::max(0, enemy->health - exact_player_damage);
 }
-enemy->speedF = -20.0f;
-enemy->speed.y = 14.0f;
+enemy->speedF = -16.0f;
+enemy->speed.y = 10.0f;
 link->seStartSystem(Z2SE_HIT_SWORD);
 if (enemy->health == 0) enemy->onDownFlg();
 }
