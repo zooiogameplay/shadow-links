@@ -185,11 +185,10 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
         return HOOK_CONTINUE;
     }
 
-    Mtx orig_sword_mtx, orig_sheath_mtx, orig_shield_mtx, orig_item_mtx;
+    Mtx orig_sword_mtx, orig_sheath_mtx, orig_shield_mtx;
     if (link->mSwordModel)  MTXCopy(link->mSwordModel->getBaseTRMtx(), orig_sword_mtx);
     if (link->mSheathModel) MTXCopy(link->mSheathModel->getBaseTRMtx(), orig_sheath_mtx);
     if (link->mShieldModel) MTXCopy(link->mShieldModel->getBaseTRMtx(), orig_shield_mtx);
-    if (link->mItemModel)   MTXCopy(link->mItemModel->getBaseTRMtx(), orig_item_mtx);
 
     int active_draw_idx = 0;
     for (int i = 0; i < MAX_CLONES; ++i) {
@@ -276,18 +275,12 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
             mDoMtx_stack_c::transM(0.0f, 95.0f, -18.0f);
             link->mSheathModel->setBaseTRMtx(mDoMtx_stack_c::get());
             mDoExt_modelUpdateDL(link->mSheathModel);
-        } else if (order == 3 && link->mItemModel) {
-            mDoMtx_stack_c::copy(clone_root_mtx);
-            mDoMtx_stack_c::transM(0.0f, 85.0f, 35.0f);
-            link->mItemModel->setBaseTRMtx(mDoMtx_stack_c::get());
-            mDoExt_modelUpdateDL(link->mItemModel);
         }
     }
 
     if (link->mSwordModel)  link->mSwordModel->setBaseTRMtx(orig_sword_mtx);
     if (link->mSheathModel) link->mSheathModel->setBaseTRMtx(orig_sheath_mtx);
     if (link->mShieldModel) link->mShieldModel->setBaseTRMtx(orig_shield_mtx);
-    if (link->mItemModel)   link->mItemModel->setBaseTRMtx(orig_item_mtx);
 
     return HOOK_CONTINUE;
 }
@@ -424,13 +417,14 @@ MOD_EXPORT ModResult mod_update(ModError*) {
                 clone.is_guarding = false;
                 clone.is_moving = true;
 
-if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
-clone.roll_timer = CLONE_ROLL_DURATION;
-clone.roll_cooldown = 28;
-link->seStartSystem(Z2SE_AL_V_SOTOMO_ROLL);
-}
-float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
-clone.pos.x += (dx / dist) * current_speed;
+                if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
+                    clone.roll_timer = CLONE_ROLL_DURATION;
+                    clone.roll_cooldown = 28;
+                    link->seStartSystem(Z2SE_AL_V_SOTOMO_ROLL);
+                }
+
+                float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
+                clone.pos.x += (dx / dist) * current_speed;
 clone.pos.z += (dz / dist) * current_speed;
 } else {
 if (dist > CLONE_STOP_DIST) {
