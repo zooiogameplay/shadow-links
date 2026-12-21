@@ -1,7 +1,6 @@
 #include "mods/service.hpp"
 #include "mods/svc/hook.hpp"
 #include "mods/svc/log.hpp"
-#include "mods/svc/res.hpp"
 
 // Game & J3D includes
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
@@ -16,13 +15,14 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <string>
 #include <vector>
 
 DEFINE_MOD();
 
 IMPORT_SERVICE(LogService, svc_log);
 IMPORT_SERVICE(HookService, svc_hook);
-IMPORT_SERVICE(ResourceService, svc_res);
 
 // =========================================================================
 // CONFIGURAÇÕES DO MOD
@@ -64,7 +64,7 @@ struct LinkClone {
 static std::vector<LinkClone> g_clones;
 static bool g_c_left_was_pressed = false;
 
-// Modelos 3D exclusivos do Dark Link carregados da pasta res/
+// Modelos 3D exclusivos do Dark Link
 static J3DModel* g_dark_body_model = nullptr;
 static J3DModel* g_dark_head_model = nullptr;
 static J3DModel* g_dark_face_model = nullptr;
@@ -73,20 +73,36 @@ static bool g_models_loaded_attempted = false;
 
 DEFINE_HOOK(&daAlink_c::draw, LinkDraw);
 
-static J3DModel* load_bmd_from_mod_res(const char* path, daAlink_c* link) {
-    std::vector<u8> bytes;
-    if (mods::res::read_bytes(path, bytes) != MOD_OK || bytes.empty()) {
-        mods::log::warn("Nao foi possivel ler {} da pasta res/, usando modelo padrao.", path);
+static std::string get_appdata_mod_dir() {
+    const char* appdata = std::getenv("APPDATA");
+    if (!appdata) return "mods/dark_link/";
+    return std::string(appdata) + "\\TwilitRealm\\Dusklight\\mods\\dark_link\\";
+}
+
+static J3DModel* load_bmd_from_disk(const char* filename, daAlink_c* link) {
+    std::string full_path = get_appdata_mod_dir() + filename;
+    std::ifstream file(full_path, std::ios::binary | std::ios::ate);
+    if (!file.is_open()) {
+        // Tenta também na pasta local relativa
+        file.open(std::string("mods/dark_link/") + filename, std::ios::binary | std::ios::ate);
+        if (!file.is_open()) {
+            return nullptr;
+        }
+    }
+
+    std::streamsize size = file.tellg();
+    if (size <= 0) return nullptr;
+    file.seekg(0, std::ios::beg);
+
+    u8* buf = new u8[static_cast<size_t>(size)];
+    if (!file.read(reinterpret_cast<char*>(buf), size)) {
+        delete[] buf;
         return nullptr;
     }
 
-    // Aloca cópia persistente para o J3DModelLoaderDataBase
-    void* buf = new u8[bytes.size()];
-    std::memcpy(buf, bytes.data(), bytes.size());
-
     J3DModelData* model_data = J3DModelLoaderDataBase::load(buf, 0x240000);
     if (!model_data) {
-        mods::log::error("Falha ao parsear J3DModelData de {}", path);
+        mods::log::error("Falha ao carregar J3DModelData de {}", filename);
         return nullptr;
     }
 
@@ -97,17 +113,18 @@ static void ensure_dark_link_models_loaded(daAlink_c* link) {
     if (g_models_loaded_attempted || !link) return;
     g_models_loaded_attempted = true;
 
-    g_dark_body_model = load_bmd_from_mod_res("dark_body.bmd", link);
-    g_dark_head_model = load_bmd_from_mod_res("dark_head.bmd", link);
-    g_dark_face_model = load_bmd_from_mod_res("dark_face.bmd", link);
-    g_dark_hand_model = load_bmd_from_mod_res("dark_hand.bmd", link);
+    g_dark_body_model = load_bmd_from_disk("dark_body.bmd", link);
+    g_dark_head_model = load_bmd_from_disk("dark_head.bmd", link);
+    g_dark_face_model = load_bmd_from_disk("dark_face.bmd", link);
+    g_dark_hand_model = load_bmd_from_disk("dark_hand.bmd", link);
 
     if (g_dark_body_model) {
         mods::log::info("Modelo 3D exclusivo do Dark Link carregado com sucesso!");
+    } else {
+        mods::log::info("Usando modelo sombrio padrao para os clones (coloque os .bmd em %APPDATA%\\TwilitRealm\\Dusklight\\mods\\dark_link\\ para modelo custom).");
     }
 }
 
-// Copia as matrizes dos ossos já animados do Link para a parte do Dark Link
 static void sync_and_draw_dark_part(daAlink_c* link, J3DModel* part_model, MtxP root_mtx) {
     if (!part_model || !link->mpLinkModel) return;
 
@@ -250,7 +267,6 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
         link->mpLinkModel->setBaseTRMtx(mDoMtx_stack_c::get());
         link->mpLinkModel->calc();
 
-        // Desenha o modelo exclusivo do Dark Link (ou fallback se algum .bmd não carregou)
         if (g_dark_body_model) {
             sync_and_draw_dark_part(link, g_dark_body_model, mDoMtx_stack_c::get());
         } else {
@@ -266,17 +282,14 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
         if (g_dark_head_model) {
             sync_and_draw_dark_part(link, g_dark_head_model, link->getHeadMtx());
         } else if (link->mpLinkHatModel) {
-            link->basicModelDraw(link->mpLinkHatModel);
-        }
-
-        if (g_dark_hand_model) {
-            sync_and_draw_dark_part(link, g_dark_hand_model, mDoMtx_stack_c::get());
-        } else if (link->mpLinkHandModel) {
-            link->basicModelDraw(link->mpLinkHandModel);
-        }
-
-        // Armas continuam copiando a espada e o escudo atuais do Link (forma e cores)
-        if (link->mSwordModel) {
+link->basicModelDraw(link->mpLinkHatModel);
+}
+if (g_dark_hand_model) {
+sync_and_draw_dark_part(link, g_dark_hand_model, mDoMtx_stack_c::get());
+} else if (link->mpLinkHandModel) {
+link->basicModelDraw(link->mpLinkHandModel);
+}
+if (link->mSwordModel) {
 link->mSwordModel->setBaseTRMtx(link->getRightItemMatrix());
 link->basicModelDraw(link->mSwordModel);
 }
@@ -289,7 +302,6 @@ link->mShieldModel->setBaseTRMtx(link->getLeftItemMatrix());
 link->basicModelDraw(link->mShieldModel);
 }
 }
-// Restaura o Link jogador intacto
 link->mpLinkModel->setBaseTRMtx(orig_mtx);
 link->setAnimeFrame(orig_frame);
 link->mpLinkModel->calc();
@@ -351,7 +363,6 @@ float dx = target->current.pos.x - clone.pos.x;
 float dz = target->current.pos.z - clone.pos.z;
 float dist = std::sqrt(dx * dx + dz * dz);
 clone.angle_y = cM_atan2s(dx, dz);
-// Faz o inimigo enxergar o clone como alvo próximo
 if (fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
 fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
 float dist_to_link = fopAcM_searchActorDistanceXZ(link, target);
