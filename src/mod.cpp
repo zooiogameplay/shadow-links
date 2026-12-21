@@ -185,11 +185,11 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
         return HOOK_CONTINUE;
     }
 
-    Mtx orig_sword_mtx, orig_sheath_mtx, orig_shield_mtx, orig_kantera_mtx;
-    if (link->mSwordModel)   MTXCopy(link->mSwordModel->getBaseTRMtx(), orig_sword_mtx);
-    if (link->mSheathModel)  MTXCopy(link->mSheathModel->getBaseTRMtx(), orig_sheath_mtx);
-    if (link->mShieldModel)  MTXCopy(link->mShieldModel->getBaseTRMtx(), orig_shield_mtx);
-    if (link->mKanteraModel) MTXCopy(link->mKanteraModel->getBaseTRMtx(), orig_kantera_mtx);
+    Mtx orig_sword_mtx, orig_sheath_mtx, orig_shield_mtx, orig_item_mtx;
+    if (link->mSwordModel)  MTXCopy(link->mSwordModel->getBaseTRMtx(), orig_sword_mtx);
+    if (link->mSheathModel) MTXCopy(link->mSheathModel->getBaseTRMtx(), orig_sheath_mtx);
+    if (link->mShieldModel) MTXCopy(link->mShieldModel->getBaseTRMtx(), orig_shield_mtx);
+    if (link->mItemModel)   MTXCopy(link->mItemModel->getBaseTRMtx(), orig_item_mtx);
 
     int active_draw_idx = 0;
     for (int i = 0; i < MAX_CLONES; ++i) {
@@ -198,10 +198,9 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
 
         int order = active_draw_idx++;
 
-        // Desenha sombra circular no chão para TODOS os 7 clones simultaneamente usando link->mLinkAcch.m_gnd
         cXyz shadow_pos = clone.pos;
         shadow_pos.y += 2.0f;
-        dComIfGd_setSimpleShadow(&shadow_pos, clone.pos.y, 55.0f, link->mLinkAcch.m_gnd, 0, 1.0f);
+        dComIfGd_setSimpleShadow(&shadow_pos, clone.pos.y, 55.0f, link->mLinkAcch.m_gnd, 0, 1.0f, dDlst_shadowControl_c::getSimpleTex());
 
         bool is_hurt_flash = (clone.hurt_cooldown > 18);
         if (is_hurt_flash && (clone.hurt_cooldown % 2 == 0)) {
@@ -255,48 +254,40 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
         Mtx clone_root_mtx;
         MTXCopy(mDoMtx_stack_c::get(), clone_root_mtx);
 
-        if (order == 0) {
-            if (link->mSwordModel) {
-                mDoMtx_stack_c::copy(clone_root_mtx);
-                if (is_slashing && clone.current_move != MOVE_SHIELD_BASH) {
-                    s16 swing_yaw = (s16)((0.5f - slash_progress) * 24000.0f);
-                    mDoMtx_stack_c::YrotM(swing_yaw);
-                    mDoMtx_stack_c::transM(-10.0f, 75.0f, 55.0f);
-                    mDoMtx_stack_c::XrotM(0x4000);
-                } else {
-                    mDoMtx_stack_c::transM(-28.0f, 75.0f, 35.0f);
-                }
-                link->mSwordModel->setBaseTRMtx(mDoMtx_stack_c::get());
-                mDoExt_modelUpdateDL(link->mSwordModel);
+        if (order == 0 && link->mSwordModel) {
+            mDoMtx_stack_c::copy(clone_root_mtx);
+            if (is_slashing && clone.current_move != MOVE_SHIELD_BASH) {
+                s16 swing_yaw = (s16)((0.5f - slash_progress) * 24000.0f);
+                mDoMtx_stack_c::YrotM(swing_yaw);
+                mDoMtx_stack_c::transM(-10.0f, 75.0f, 55.0f);
+                mDoMtx_stack_c::XrotM(0x4000);
+            } else {
+                mDoMtx_stack_c::transM(-28.0f, 75.0f, 35.0f);
             }
-        } else if (order == 1) {
-            if (link->mShieldModel) {
-                mDoMtx_stack_c::copy(clone_root_mtx);
-                mDoMtx_stack_c::transM(0.0f, 85.0f, 44.0f);
-                link->mShieldModel->setBaseTRMtx(mDoMtx_stack_c::get());
-                mDoExt_modelUpdateDL(link->mShieldModel);
-            }
-        } else if (order == 2) {
-            if (link->mSheathModel) {
-                mDoMtx_stack_c::copy(clone_root_mtx);
-                mDoMtx_stack_c::transM(0.0f, 95.0f, -18.0f);
-                link->mSheathModel->setBaseTRMtx(mDoMtx_stack_c::get());
-                mDoExt_modelUpdateDL(link->mSheathModel);
-            }
-        } else if (order == 3) {
-            if (link->mKanteraModel) {
-                mDoMtx_stack_c::copy(clone_root_mtx);
-                mDoMtx_stack_c::transM(0.0f, 85.0f, 35.0f);
-                link->mKanteraModel->setBaseTRMtx(mDoMtx_stack_c::get());
-                mDoExt_modelUpdateDL(link->mKanteraModel);
-            }
+            link->mSwordModel->setBaseTRMtx(mDoMtx_stack_c::get());
+            mDoExt_modelUpdateDL(link->mSwordModel);
+        } else if (order == 1 && link->mShieldModel) {
+            mDoMtx_stack_c::copy(clone_root_mtx);
+            mDoMtx_stack_c::transM(0.0f, 85.0f, 44.0f);
+            link->mShieldModel->setBaseTRMtx(mDoMtx_stack_c::get());
+            mDoExt_modelUpdateDL(link->mShieldModel);
+        } else if (order == 2 && link->mSheathModel) {
+            mDoMtx_stack_c::copy(clone_root_mtx);
+            mDoMtx_stack_c::transM(0.0f, 95.0f, -18.0f);
+            link->mSheathModel->setBaseTRMtx(mDoMtx_stack_c::get());
+            mDoExt_modelUpdateDL(link->mSheathModel);
+        } else if (order == 3 && link->mItemModel) {
+            mDoMtx_stack_c::copy(clone_root_mtx);
+            mDoMtx_stack_c::transM(0.0f, 85.0f, 35.0f);
+            link->mItemModel->setBaseTRMtx(mDoMtx_stack_c::get());
+            mDoExt_modelUpdateDL(link->mItemModel);
         }
     }
 
-    if (link->mSwordModel)   link->mSwordModel->setBaseTRMtx(orig_sword_mtx);
-    if (link->mSheathModel)  link->mSheathModel->setBaseTRMtx(orig_sheath_mtx);
-    if (link->mShieldModel)  link->mShieldModel->setBaseTRMtx(orig_shield_mtx);
-    if (link->mKanteraModel) link->mKanteraModel->setBaseTRMtx(orig_kantera_mtx);
+    if (link->mSwordModel)  link->mSwordModel->setBaseTRMtx(orig_sword_mtx);
+    if (link->mSheathModel) link->mSheathModel->setBaseTRMtx(orig_sheath_mtx);
+    if (link->mShieldModel) link->mShieldModel->setBaseTRMtx(orig_shield_mtx);
+    if (link->mItemModel)   link->mItemModel->setBaseTRMtx(orig_item_mtx);
 
     return HOOK_CONTINUE;
 }
@@ -424,13 +415,15 @@ MOD_EXPORT ModResult mod_update(ModError*) {
                 float dist_to_link = fopAcM_searchActorDistanceXZ(link, target);
                 if (dist < dist_to_link) {
                     enemy->attention_info.position = clone.pos;
-enemy->shape_angle.y = cM_atan2s(-dx, -dz);
-enemy->current.angle.y = enemy->shape_angle.y;
-}
-}
-if (dist > CLONE_ATTACK_RANGE) {
-clone.is_guarding = false;
-clone.is_moving = true;
+                    enemy->shape_angle.y = cM_atan2s(-dx, -dz);
+                    enemy->current.angle.y = enemy->shape_angle.y;
+                }
+            }
+
+            if (dist > CLONE_ATTACK_RANGE) {
+                clone.is_guarding = false;
+                clone.is_moving = true;
+
 if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
 clone.roll_timer = CLONE_ROLL_DURATION;
 clone.roll_cooldown = 28;
