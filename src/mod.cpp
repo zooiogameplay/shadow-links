@@ -305,7 +305,7 @@ MOD_EXPORT ModResult mod_update(ModError*) {
                         enemy->health = std::max(0, enemy->health - damage);
                     }
 
-                    link->seStartSystem(Z2SE_SWORD_SWING_S);
+                    link->seStartSystem(Z2SE_AL_SWORD_SWING_S);
                     clone.attack_timer = CLONE_ATTACK_COOLDOWN;
                 }
             }
