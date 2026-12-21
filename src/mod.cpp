@@ -330,7 +330,8 @@ static void trigger_clone_sword_hitbox(daAlink_c* link, const LinkClone& clone, 
     link->mAtCps[0].SetAtType(AT_TYPE_NORMAL_SWORD);
     link->mAtCps[0].SetAtSpl(dCcG_At_Spl_UNK_0);
     link->mAtCps[0].SetR(65.0f);
-    link->mAtCps[0].StartEndSet(start_pos, end_pos);
+        link->mAtCps[0].SetStartEnd(start_pos, end_pos);
+
     dComIfG_Ccsp()->Set(&link->mAtCps[0]);
 }
 
