@@ -98,7 +98,7 @@ static J3DModelData* load_bmd_from_mod_res(const char* relative_path) {
         return nullptr;
     }
 
-    void* aligned_copy = new (32) u8[buf.size];
+    void* aligned_copy = JKRHeap::alloc(buf.size, 32, JKRGetSystemHeap());
     J3DModelData* model_data = nullptr;
     if (aligned_copy) {
         std::memcpy(aligned_copy, buf.data, buf.size);
@@ -260,7 +260,6 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
 
     return nullptr;
 }
-
 static int clone_actor_execute(void* ptr) {
     auto* self = static_cast<DarkCloneActor*>(ptr);
     daAlink_c* link = daAlink_getAlinkActorClass();
@@ -556,13 +555,13 @@ start_pos.y += 65.0f;
 cXyz end_pos = start_pos;
 end_pos.x += 175.0f * nx;
 end_pos.z += 175.0f * nz;
-link->mAtCps.OnAtSPrmBit(1);
-link->mAtCps.SetAtAtp(exact_player_damage);
-link->mAtCps.SetAtType(daAlink_c::getSwordAtType());
-link->mAtCps.SetAtSpl(dCcG_At_Spl_UNK_0);
-link->mAtCps.SetR(80.0f);
-link->mAtCps.SetStartEnd(start_pos, end_pos);
-dComIfG_Ccsp()->Set(&link->mAtCps);
+link->mAtCps[0].OnAtSPrmBit(1);
+link->mAtCps[0].SetAtAtp(exact_player_damage);
+link->mAtCps[0].SetAtType(daAlink_c::getSwordAtType());
+link->mAtCps[0].SetAtSpl(dCcG_At_Spl_UNK_0);
+link->mAtCps[0].SetR(80.0f);
+link->mAtCps[0].SetStartEnd(start_pos, end_pos);
+dComIfG_Ccsp()->Set(&link->mAtCps[0]);
 break;
 }
 }
