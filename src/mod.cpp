@@ -579,7 +579,8 @@ mods::log::error("Falha ao registrar DarkCloneActor no ActorService");
 return MOD_ERROR;
 }
 }
-if (mods::hook::add_post(on_link_execute_post) != MOD_OK) {
+if (mods::hook::add_post<LinkExecute>(on_link_execute_post) != MOD_OK) {
+
 mods::log::error("Falha ao registrar hook post em daAlink_c::execute");
 return MOD_ERROR;
 }
