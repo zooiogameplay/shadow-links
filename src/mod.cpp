@@ -220,8 +220,18 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
     Mtx orig_mtx;
     MTXCopy(link->mpLinkModel->getBaseTRMtx(), orig_mtx);
 
-    static const J3DGXColorS10 dark_tint = {-120, -120, -110, 0};
-    static const J3DGXColorS10 normal_tint = {0, 0, 0, 0};
+    J3DGXColorS10 dark_tint;
+    dark_tint.r = -120;
+    dark_tint.g = -120;
+    dark_tint.b = -110;
+    dark_tint.a = 0;
+
+    J3DGXColorS10 normal_tint;
+    normal_tint.r = 0;
+    normal_tint.g = 0;
+    normal_tint.b = 0;
+    normal_tint.a = 0;
+
     link->setWaterDropColor(&dark_tint);
 
     for (const auto& clone : g_clones) {
@@ -316,12 +326,12 @@ static void trigger_clone_sword_hitbox(daAlink_c* link, const LinkClone& clone, 
     end_pos.x += 155.0f * cM_ssin(clone.angle_y);
     end_pos.z += 155.0f * cM_scos(clone.angle_y);
 
-    link->mAtCps.SetAtAtp(damage_power);
-    link->mAtCps.SetAtType(AT_TYPE_NORMAL_SWORD);
-    link->mAtCps.SetAtSpl(dCcG_At_Spl_UNK_0);
-    link->mAtCps.SetR(65.0f);
-    link->mAtCps.StartEndSet(start_pos, end_pos);
-    dComIfG_Ccsp()->Set(&link->mAtCps);
+    link->mAtCps[0].SetAtAtp(damage_power);
+    link->mAtCps[0].SetAtType(AT_TYPE_NORMAL_SWORD);
+    link->mAtCps[0].SetAtSpl(dCcG_At_Spl_UNK_0);
+    link->mAtCps[0].SetR(65.0f);
+    link->mAtCps[0].StartEndSet(start_pos, end_pos);
+    dComIfG_Ccsp()->Set(&link->mAtCps[0]);
 }
 
 extern "C" {
@@ -467,10 +477,15 @@ MOD_EXPORT ModResult mod_update(ModError*) {
                 float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
                 clone.pos.x += (dx / dist) * current_speed;
                 clone.pos.z += (dz / dist) * current_speed;
-                clone.pos.y = link->current.pos.y;
-            }
-        }
-
-        ++i;
-    }
-
+clone.pos.y = link->current.pos.y;
+}
+}
+++i;
+}
+return MOD_OK;
+}
+MOD_EXPORT ModResult mod_shutdown(ModError*) {
+g_clones.clear();
+return MOD_OK;
+}
+}
