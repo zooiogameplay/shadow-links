@@ -79,13 +79,23 @@ static J3DModel* load_bmd_safe(const char* filename, daAlink_c* link) {
     std::vector<std::string> paths = {
         std::string("mods/dark_link/") + filename,
         std::string("dark_link/") + filename,
+        std::string("res/") + filename,
+        std::string("../mods/dark_link/") + filename,
         std::string(filename)
     };
 
     const char* appdata = std::getenv("APPDATA");
     if (appdata) {
         paths.push_back(std::string(appdata) + "\\TwilitRealm\\Dusklight\\mods\\dark_link\\" + filename);
+        paths.push_back(std::string(appdata) + "\\Dusklight\\mods\\dark_link\\" + filename);
         paths.push_back(std::string(appdata) + "\\Kamilink\\LazyTweaks\\mods\\dark_link\\" + filename);
+    }
+
+    const char* localappdata = std::getenv("LOCALAPPDATA");
+    if (localappdata) {
+        paths.push_back(std::string(localappdata) + "\\TwilitRealm\\Dusklight\\mods\\dark_link\\" + filename);
+        paths.push_back(std::string(localappdata) + "\\Dusklight\\mods\\dark_link\\" + filename);
+        paths.push_back(std::string(localappdata) + "\\Kamilink\\LazyTweaks\\mods\\dark_link\\" + filename);
     }
 
     for (const auto& p : paths) {
@@ -115,19 +125,35 @@ static J3DModel* load_bmd_safe(const char* filename, daAlink_c* link) {
         }
         _aligned_free(buf);
     }
+
+    mods::log::warn("Arquivo {} nao encontrado no disco; usando malha clonada do Link.", filename);
     return nullptr;
 }
 
 static void ensure_dark_models_safe(daAlink_c* link) {
-    if (g_models_checked || !link) return;
+    if (g_models_checked || !link || !link->mpLinkModel) return;
     g_models_checked = true;
 
     g_dark_body_model = load_bmd_safe("dark_body.bmd", link);
-    g_dark_head_model = load_bmd_safe("dark_head.bmd", link);
-    g_dark_face_model = load_bmd_safe("dark_face.bmd", link);
-    g_dark_hand_model = load_bmd_safe("dark_hand.bmd", link);
-}
+    if (!g_dark_body_model) {
+        g_dark_body_model = link->initModel(link->mpLinkModel->getModelData(), 0);
+    }
 
+    g_dark_head_model = load_bmd_safe("dark_head.bmd", link);
+    if (!g_dark_head_model && link->mpLinkHatModel) {
+        g_dark_head_model = link->initModel(link->mpLinkHatModel->getModelData(), 0);
+    }
+
+    g_dark_face_model = load_bmd_safe("dark_face.bmd", link);
+    if (!g_dark_face_model && link->mpLinkFaceModel) {
+        g_dark_face_model = link->initModel(link->mpLinkFaceModel->getModelData(), 0);
+    }
+
+    g_dark_hand_model = load_bmd_safe("dark_hand.bmd", link);
+    if (!g_dark_hand_model && link->mpLinkHandModel) {
+        g_dark_hand_model = link->initModel(link->mpLinkHandModel->getModelData(), 0);
+    }
+}
 static int get_active_clone_count() {
     int count = 0;
     for (int i = 0; i < MAX_CLONES; ++i) {
@@ -245,10 +271,11 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
     return nullptr;
 }
 
-
 static void draw_dark_part_safe(J3DModel* part, J3DModel* ref_link, MtxP mtx, dKy_tevstr_c* tev) {
     if (!part) return;
+
     part->setBaseTRMtx(mtx);
+    part->calc();
 
     if (ref_link) {
         u16 src_j = ref_link->getModelData()->getJointNum();
@@ -260,9 +287,8 @@ static void draw_dark_part_safe(J3DModel* part, J3DModel* ref_link, MtxP mtx, dK
     }
 
     g_env_light.setLightTevColorType_MAJI(part, tev);
-    mDoExt_modelUpdateDL(part);
+    mDoExt_modelEntryDL(part);
 }
-
 static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link || get_active_clone_count() == 0) {
@@ -280,7 +306,6 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
         LinkClone& clone = g_clones[i];
         if (!clone.active || clone.hp <= 0) continue;
 
-        // Pisca brevemente durante os frames de dano recebido
         if (clone.hurt_cooldown > 22 && (clone.hurt_cooldown % 2 == 0)) {
             continue;
         }
@@ -299,7 +324,6 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
         }
 
         if (clone.stunned_timer > 0) {
-            // Animação de tontura/atordoamento: balança de um lado para o outro sem sair do lugar
             wobble_z = (s16)(std::sin(clone.anim_tick * 0.65f) * 2800.0f);
             render_angle += (s16)(std::cos(clone.anim_tick * 0.45f) * 1800.0f);
         } else if (clone.roll_timer > 0) {
@@ -342,7 +366,6 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
         if (link->mSwordModel) {
             mDoMtx_stack_c::copy(clone_root_mtx);
             if (is_slashing && clone.current_move != MOVE_SHIELD_BASH) {
-                // Animação visível de corte de espada em arco horizontal
                 s16 swing_yaw = (s16)((0.5f - slash_progress) * 24000.0f);
                 mDoMtx_stack_c::YrotM(swing_yaw);
                 mDoMtx_stack_c::transM(-10.0f, 75.0f, 55.0f);
@@ -364,7 +387,6 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
         if (link->mShieldModel) {
             mDoMtx_stack_c::copy(clone_root_mtx);
             if (is_slashing && clone.current_move == MOVE_SHIELD_BASH) {
-                // Animação de Shield Bash (golpe frontal com o escudo)
                 mDoMtx_stack_c::transM(0.0f, 85.0f, 65.0f);
                 mDoMtx_stack_c::XrotM(-0x1800);
             } else if (clone.is_guarding) {
@@ -391,7 +413,6 @@ static void apply_clone_hit_to_enemy(daAlink_c* link, LinkClone& clone, fopEn_en
     float nz = (dist > 1.0f) ? (dz / dist) : cM_scos(clone.angle_y);
 
     if (clone.current_move == MOVE_SHIELD_BASH) {
-        // Atordoa e derruba o inimigo com o escudo
         enemy->onDownFlg();
         enemy->speedF = -24.0f;
         enemy->speed.y = 14.0f;
@@ -401,7 +422,6 @@ static void apply_clone_hit_to_enemy(daAlink_c* link, LinkClone& clone, fopEn_en
         return;
     }
 
-    // Dispara a hitbox oficial da espada apenas neste único frame para o inimigo tocar a animação nativa de dano/morte
     cXyz start_pos = clone.pos;
     start_pos.y += 65.0f;
     cXyz end_pos = start_pos;
@@ -416,7 +436,6 @@ static void apply_clone_hit_to_enemy(daAlink_c* link, LinkClone& clone, fopEn_en
     link->mAtCps[0].SetStartEnd(start_pos, end_pos);
     dComIfG_Ccsp()->Set(&link->mAtCps[0]);
 
-    // Aplica também recuo físico e reduz health sem deletar o ator (deixando o jogo rodar a animação nativa de morte!)
     enemy->health = std::max(0, enemy->health - damage);
     enemy->speedF = -20.0f;
     enemy->speed.y = 14.0f;
@@ -488,7 +507,6 @@ MOD_EXPORT ModResult mod_update(ModError*) {
         clone.is_moving = false;
         clone.pos.y = link->current.pos.y;
 
-        // Se o clone estiver atordoado, fica cambaleando até o tempo acabar
         if (clone.stunned_timer > 0) {
             clone.stunned_timer--;
             continue;
@@ -501,33 +519,36 @@ MOD_EXPORT ModResult mod_update(ModError*) {
             float dz = target->current.pos.z - clone.pos.z;
             float dist = std::sqrt(dx * dx + dz * dz);
 
-clone.angle_y = cM_atan2s(dx, dz);
-if (fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
-fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
-float dist_to_link = fopAcM_searchActorDistanceXZ(link, target);
-if (dist < dist_to_link) {
-enemy->attention_info.position = clone.pos;
-enemy->shape_angle.y = cM_atan2s(-dx, -dz);
-enemy->current.angle.y = enemy->shape_angle.y;
-}
-}
-if (dist > CLONE_ATTACK_RANGE) {
-clone.is_guarding = false;
-clone.is_moving = true;
-if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
-clone.roll_timer = CLONE_ROLL_DURATION;
-clone.roll_cooldown = 28;
-link->seStartSystem(Z2SE_AL_V_SOTOMO_ROLL);
-}
-float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
-clone.pos.x += (dx / dist) * current_speed;
-clone.pos.z += (dz / dist) * current_speed;
-} else {
+            clone.angle_y = cM_atan2s(dx, dz);
+
+            if (fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
+                fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
+                float dist_to_link = fopAcM_searchActorDistanceXZ(link, target);
+                if (dist < dist_to_link) {
+                    enemy->attention_info.position = clone.pos;
+                    enemy->shape_angle.y = cM_atan2s(-dx, -dz);
+                    enemy->current.angle.y = enemy->shape_angle.y;
+                }
+            }
+
+            if (dist > CLONE_ATTACK_RANGE) {
+                clone.is_guarding = false;
+                clone.is_moving = true;
+
+                if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
+                    clone.roll_timer = CLONE_ROLL_DURATION;
+                    clone.roll_cooldown = 28;
+                    link->seStartSystem(Z2SE_AL_V_SOTOMO_ROLL);
+                }
+
+                float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
+                clone.pos.x += (dx / dist) * current_speed;
+                clone.pos.z += (dz / dist) * current_speed;
+            } else {
 if (clone.attack_timer > 0 && !clone.is_guarding && (std::rand() % 100) < 25) {
 clone.is_guarding = true;
 clone.guard_timer = CLONE_GUARD_DURATION;
 }
-// Recebe golpe ou atordoamento de inimigo próximo
 if (dist < 90.0f && clone.hurt_cooldown == 0 && clone.roll_timer == 0) {
 if (clone.is_guarding && dComIfGs_getSelectEquipShield() != dItemNo_NONE_e) {
 link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
@@ -536,7 +557,6 @@ clone.hurt_cooldown = 28;
 clone.hp -= 4;
 clone.hurt_cooldown = 38;
 link->seStartSystem(Z2SE_AL_DAMAGE_NORMAL);
-// 25% de chance de um golpe forte atordoar o clone
 if ((std::rand() % 100) < 25) {
 clone.stunned_timer = CLONE_STUN_DURATION;
 clone.is_guarding = false;
@@ -544,7 +564,6 @@ link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
 }
 }
 }
-// Aplica o golpe do clone exatamente no frame de impacto (CLONE_ATTACK_COOLDOWN - 6)
 if (clone.attack_timer == CLONE_ATTACK_COOLDOWN - 6 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
 fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
 apply_clone_hit_to_enemy(link, clone, enemy, exact_player_damage, dx, dz, dist);
