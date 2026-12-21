@@ -550,22 +550,22 @@ static actor_process_profile_definition g_dark_link_profile = {
 struct ProfileGetArgs {
     s16 profname;
 };
-
-static HookAction on_profile_get_pre(ModContext*, void*, void* args, void* ret) {
+static void on_profile_get_post(ModContext*, void*, void* args, void* ret) {
     auto* a = static_cast<ProfileGetArgs*>(args);
     if (a && a->profname == DARK_LINK_PROC_ID) {
         *static_cast<process_profile_definition**>(ret) = &g_dark_link_profile.base.base;
-        return HOOK_STOP;
     }
-    return HOOK_CONTINUE;
 }
 
 extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
-    if (mods::hook::add_pre<ProfileGetHook>(on_profile_get_pre) != MOD_OK) {
+    if (mods::hook::add_post<ProfileGetHook>(on_profile_get_post) != MOD_OK) {
         mods::log::error("Falha ao registrar hook em fpcPf_Get");
         return MOD_ERROR;
     }
+    return MOD_OK;
+}
+
     return MOD_OK;
 }
 
