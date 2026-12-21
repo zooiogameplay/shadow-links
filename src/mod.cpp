@@ -27,11 +27,12 @@ IMPORT_SERVICE(ActorService, svc_actor);
 static constexpr int MAX_CLONES = 7;
 static constexpr int CLONE_HEARTS = 16;
 static constexpr int CLONE_MAX_HP = CLONE_HEARTS * 4;
-static constexpr float CLONE_RUN_SPEED = 17.5f;
-static constexpr float CLONE_ROLL_SPEED = 26.0f;
+static constexpr float CLONE_SCALE = 1.25f;
+static constexpr float CLONE_RUN_SPEED = 18.5f;
+static constexpr float CLONE_ROLL_SPEED = 27.0f;
 static constexpr float CLONE_ROLL_DIST = 310.0f;
-static constexpr float CLONE_ATTACK_RANGE = 165.0f;
-static constexpr float CLONE_STOP_DIST = 128.0f;
+static constexpr float CLONE_ATTACK_RANGE = 175.0f;
+static constexpr float CLONE_STOP_DIST = 135.0f;
 static constexpr int CLONE_ATTACK_COOLDOWN = 28;
 static constexpr int CLONE_ROLL_DURATION = 15;
 static constexpr int CLONE_GUARD_DURATION = 22;
@@ -111,15 +112,19 @@ static int clone_actor_create(void* ptr) {
     self->sheath_mdl = nullptr;
     self->shield_mdl = nullptr;
 
-    if (!fopAcM_entrySolidHeap(self, clone_solid_heap_cb, 0x60000)) {
+    if (!fopAcM_entrySolidHeap(self, clone_solid_heap_cb, 0x80000)) {
         return cPhs_ERROR_e;
     }
 
     mDoMtx_stack_c::transS(self->current.pos.x, self->current.pos.y, self->current.pos.z);
     mDoMtx_stack_c::YrotM(self->shape_angle.y);
+    mDoMtx_stack_c::scaleM(CLONE_SCALE, CLONE_SCALE, CLONE_SCALE);
     MTXCopy(mDoMtx_stack_c::get(), self->actor_mtx);
     fopAcM_SetMtx(self, self->actor_mtx);
-    fopAcM_setCullSizeBox(self, -100.0f, -50.0f, -100.0f, 100.0f, 200.0f, 100.0f);
+
+    // Distância de renderização gigante para que os 7 clones NUNCA desapareçam mesmo longe da câmera
+    fopAcM_setCullSizeBox(self, -5000.0f, -2000.0f, -5000.0f, 5000.0f, 2000.0f, 5000.0f);
+    fopAcM_setCullSizeFar(self, 10.0f);
 
     return cPhs_COMPLEATE_e;
 }
@@ -175,7 +180,7 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
     if (!local_link || actor == local_link) return nullptr;
 
     float dy = std::abs(actor->current.pos.y - local_link->current.pos.y);
-    if (dy > 350.0f) return nullptr;
+    if (dy > 400.0f) return nullptr;
 
     auto* list = static_cast<std::vector<fopAc_ac_c*>*>(data);
 
@@ -219,6 +224,8 @@ static int clone_actor_execute(void* ptr) {
 
     if (self->stunned_timer > 0) {
         self->stunned_timer--;
+        self->eyePos = self->current.pos;
+        self->attention_info.position = self->current.pos;
         return 1;
     }
 
@@ -284,7 +291,7 @@ static int clone_actor_execute(void* ptr) {
                 self->guard_timer = CLONE_GUARD_DURATION;
             }
 
-            if (dist < 145.0f && self->hurt_cooldown == 0 && self->roll_timer == 0) {
+            if (dist < 150.0f && self->hurt_cooldown == 0 && self->roll_timer == 0) {
                 float nx = (dist > 1.0f) ? (dx / dist) : cM_ssin(self->shape_angle.y);
                 float nz = (dist > 1.0f) ? (dz / dist) : cM_scos(self->shape_angle.y);
 
@@ -336,7 +343,7 @@ static int clone_actor_execute(void* ptr) {
         }
     } else {
         self->is_guarding = false;
-        float follow_dist = 110.0f + 40.0f * (float)self->slot_index;
+        float follow_dist = 120.0f + 45.0f * (float)self->slot_index;
         float dx = link->current.pos.x - self->current.pos.x;
         float dz = link->current.pos.z - self->current.pos.z;
         float dist = std::sqrt(dx * dx + dz * dz);
@@ -356,6 +363,8 @@ static int clone_actor_execute(void* ptr) {
     }
 
     self->home.pos = self->current.pos;
+    self->eyePos = self->current.pos;
+    self->attention_info.position = self->current.pos;
     return 1;
 }
 
@@ -366,7 +375,7 @@ static int clone_actor_draw(void* ptr) {
 
     cXyz shadow_pos = self->current.pos;
     shadow_pos.y += 2.0f;
-    dComIfGd_setSimpleShadow(&shadow_pos, self->current.pos.y, 55.0f, link->mLinkAcch.m_gnd, 0, 1.0f, dDlst_shadowControl_c::getSimpleTex());
+    dComIfGd_setSimpleShadow(&shadow_pos, self->current.pos.y, 80.0f, link->mLinkAcch.m_gnd, 0, 1.0f, dDlst_shadowControl_c::getSimpleTex());
 
     bool is_hurt_flash = (self->hurt_cooldown > 18);
     if (is_hurt_flash && (self->hurt_cooldown % 2 == 0)) {
@@ -418,14 +427,15 @@ static int clone_actor_draw(void* ptr) {
     mDoMtx_stack_c::YrotM(render_angle);
     if (pitch_x != 0) mDoMtx_stack_c::XrotM(pitch_x);
     if (wobble_z != 0) mDoMtx_stack_c::ZrotM(wobble_z);
+    mDoMtx_stack_c::scaleM(CLONE_SCALE, CLONE_SCALE, CLONE_SCALE);
 
     MTXCopy(mDoMtx_stack_c::get(), self->actor_mtx);
 
     if (self->sword_mdl) {
-        mDoMtx_stack_c::copy(self->actor_mtx);
-        if (is_slashing && self->current_move != MOVE_SHIELD_BASH) {
-            s16 swing_yaw = (s16)((0.5f - slash_progress) * 24000.0f);
-            mDoMtx_stack_c::YrotM(swing_yaw);
+mDoMtx_stack_c::copy(self->actor_mtx);
+if (is_slashing && self->current_move != MOVE_SHIELD_BASH) {
+s16 swing_yaw = (s16)((0.5f - slash_progress) * 24000.0f);
+mDoMtx_stack_c::YrotM(swing_yaw);
 mDoMtx_stack_c::transM(-10.0f, 75.0f, 55.0f);
 mDoMtx_stack_c::XrotM(0x4000);
 } else {
@@ -472,13 +482,13 @@ float nz = cM_scos(clone->shape_angle.y);
 cXyz start_pos = clone->current.pos;
 start_pos.y += 65.0f;
 cXyz end_pos = start_pos;
-end_pos.x += 170.0f * nx;
-end_pos.z += 170.0f * nz;
+end_pos.x += 175.0f * nx;
+end_pos.z += 175.0f * nz;
 link->mAtCps[0].OnAtSPrmBit(1);
 link->mAtCps[0].SetAtAtp(exact_player_damage);
 link->mAtCps[0].SetAtType(daAlink_c::getSwordAtType());
 link->mAtCps[0].SetAtSpl(dCcG_At_Spl_UNK_0);
-link->mAtCps[0].SetR(75.0f);
+link->mAtCps[0].SetR(80.0f);
 link->mAtCps[0].SetStartEnd(start_pos, end_pos);
 dComIfG_Ccsp()->Set(&link->mAtCps[0]);
 break;
@@ -497,7 +507,7 @@ break;
 }
 if (slot == -1) return;
 float side_sign = (slot % 2 == 0) ? 1.0f : -1.0f;
-float side_dist = 110.0f + 55.0f * (float)(slot / 2);
+float side_dist = 120.0f + 55.0f * (float)(slot / 2);
 float back_dist = -45.0f * (float)(slot / 2);
 s16 side_angle = link->shape_angle.y + 0x4000;
 ActorSpawnParams params{};
@@ -510,9 +520,9 @@ params.position.z = link->current.pos.z + (side_sign * side_dist * cM_scos(side_
 params.angle.x = 0;
 params.angle.y = link->shape_angle.y;
 params.angle.z = 0;
-params.scale.x = 1.0f;
-params.scale.y = 1.0f;
-params.scale.z = 1.0f;
+params.scale.x = CLONE_SCALE;
+params.scale.y = CLONE_SCALE;
+params.scale.z = CLONE_SCALE;
 ActorId new_id = 0;
 if (svc_actor->create_actor(mod_ctx, g_clone_profile, &params, &new_id) == MOD_OK && new_id != 0) {
 g_clone_ids[slot] = new_id;
@@ -540,7 +550,7 @@ mods::log::error("Falha ao registrar DarkCloneActor no ActorService");
 return MOD_ERROR;
 }
 }
-if (mods::hook::add_post<LinkExecute>(on_link_execute_post) != MOD_OK) {
+if (mods::hook::add_post(on_link_execute_post) != MOD_OK) {
 mods::log::error("Falha ao registrar hook post em daAlink_c::execute");
 return MOD_ERROR;
 }
