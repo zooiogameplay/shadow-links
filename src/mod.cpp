@@ -75,11 +75,11 @@ static J3DModel* g_dark_body_model = nullptr;
 static J3DModel* g_dark_head_model = nullptr;
 static J3DModel* g_dark_face_model = nullptr;
 static J3DModel* g_dark_hand_model = nullptr;
-static bool g_models_initialized = false;
+static bool g_models_checked = false;
 
 DEFINE_HOOK(&daAlink_c::draw, LinkDraw);
 
-static J3DModelData* load_bmd_data_from_disk(const char* filename) {
+static J3DModel* load_bmd_safe(const char* filename, daAlink_c* link) {
     std::vector<std::string> paths = {
         std::string("mods/dark_link/") + filename,
         std::string("dark_link/") + filename,
@@ -115,33 +115,22 @@ static J3DModelData* load_bmd_data_from_disk(const char* filename) {
         }
 
         if (model_data) {
-            mods::log::info("BMD Dark Link carregado: {}", p.c_str());
-            return model_data;
+            mods::log::info("BMD Dark Link carregado com seguranca: {}", p.c_str());
+            return link->initModel(model_data, 0);
         }
         _aligned_free(buf);
     }
     return nullptr;
 }
 
-static void ensure_clone_models_created(daAlink_c* link) {
-    if (g_models_initialized || !link || !link->mpLinkModel) return;
-    g_models_initialized = true;
+static void ensure_dark_models_safe(daAlink_c* link) {
+    if (g_models_checked || !link) return;
+    g_models_checked = true;
 
-    J3DModelData* body_src = load_bmd_data_from_disk("dark_body.bmd");
-    if (!body_src) body_src = link->mpLinkModel->getModelData();
-    if (body_src) g_dark_body_model = mDoExt_J3DModel__create(body_src, 0x80000, 0x11000284);
-
-    J3DModelData* head_src = load_bmd_data_from_disk("dark_head.bmd");
-    if (!head_src && link->mpLinkHatModel) head_src = link->mpLinkHatModel->getModelData();
-    if (head_src) g_dark_head_model = mDoExt_J3DModel__create(head_src, 0x80000, 0x11000084);
-
-    J3DModelData* face_src = load_bmd_data_from_disk("dark_face.bmd");
-    if (!face_src && link->mpLinkFaceModel) face_src = link->mpLinkFaceModel->getModelData();
-    if (face_src) g_dark_face_model = mDoExt_J3DModel__create(face_src, 0x80000, 0x11000284);
-
-    J3DModelData* hand_src = load_bmd_data_from_disk("dark_hand.bmd");
-    if (!hand_src && link->mpLinkHandModel) hand_src = link->mpLinkHandModel->getModelData();
-    if (hand_src) g_dark_hand_model = mDoExt_J3DModel__create(hand_src, 0x80000, 0x11000084);
+    g_dark_body_model = load_bmd_safe("dark_body.bmd", link);
+    g_dark_head_model = load_bmd_safe("dark_head.bmd", link);
+    g_dark_face_model = load_bmd_safe("dark_face.bmd", link);
+    g_dark_hand_model = load_bmd_safe("dark_hand.bmd", link);
 }
 
 static int get_active_clone_count() {
@@ -276,7 +265,7 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
 
     return nullptr;
 }
-static void draw_clone_body_part(J3DModel* part, J3DModel* ref_link, MtxP mtx, dKy_tevstr_c* tev) {
+static void draw_dark_part_safe(J3DModel* part, J3DModel* ref_link, MtxP mtx, dKy_tevstr_c* tev) {
     if (!part) return;
     part->setBaseTRMtx(mtx);
 
@@ -299,7 +288,7 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
         return HOOK_CONTINUE;
     }
 
-    ensure_clone_models_created(link);
+    ensure_dark_models_safe(link);
 
     Mtx orig_sword_mtx, orig_sheath_mtx, orig_shield_mtx;
     if (link->mSwordModel)  MTXCopy(link->mSwordModel->getBaseTRMtx(), orig_sword_mtx);
@@ -342,11 +331,10 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
         Mtx clone_root_mtx;
         MTXCopy(mDoMtx_stack_c::get(), clone_root_mtx);
 
-        // Desenha os modelos 3D próprios do Dark Link iluminados por g_env_light (sem tocar na cabeça do jogador)
-        draw_clone_body_part(g_dark_body_model, link->mpLinkModel, clone_root_mtx, &clone.tev_str);
-        draw_clone_body_part(g_dark_face_model, link->mpLinkModel, clone_root_mtx, &clone.tev_str);
-        draw_clone_body_part(g_dark_head_model, link->mpLinkModel, clone_root_mtx, &clone.tev_str);
-        draw_clone_body_part(g_dark_hand_model, link->mpLinkModel, clone_root_mtx, &clone.tev_str);
+        if (g_dark_body_model) draw_dark_part_safe(g_dark_body_model, link->mpLinkModel, clone_root_mtx, &clone.tev_str);
+        if (g_dark_face_model) draw_dark_part_safe(g_dark_face_model, link->mpLinkModel, clone_root_mtx, &clone.tev_str);
+        if (g_dark_head_model) draw_dark_part_safe(g_dark_head_model, link->mpLinkModel, clone_root_mtx, &clone.tev_str);
+        if (g_dark_hand_model) draw_dark_part_safe(g_dark_hand_model, link->mpLinkModel, clone_root_mtx, &clone.tev_str);
 
         if (link->mSwordModel) {
             mDoMtx_stack_c::copy(clone_root_mtx);
@@ -520,7 +508,7 @@ MOD_EXPORT ModResult mod_update(ModError*) {
                 }
 
                 if (clone.attack_timer == 0 && !clone.is_guarding) {
-clone.current_move = choose_clone_technique(unlocked_skills);
+                    clone.current_move = choose_clone_technique(unlocked_skills);
 link->seStartSystem(Z2SE_AL_SWORD_SWING_S);
 clone.attack_timer = CLONE_ATTACK_COOLDOWN;
 }
