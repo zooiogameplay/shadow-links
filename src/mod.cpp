@@ -5,6 +5,7 @@
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
 #include "JSystem/J3DGraphLoader/J3DModelLoader.h"
 #include "d/actor/d_a_alink.h"
+#include "d/d_cc_d.h"
 #include "d/d_com_inf_game.h"
 #include "f_op/f_op_actor_mng.h"
 #include "m_Do/m_Do_controller_pad.h"
@@ -58,31 +59,40 @@ struct LinkClone {
     bool is_guarding = false;
     bool is_moving = false;
     CloneMoveType current_move = MOVE_BASIC_SLASH;
+
+    // Instâncias 3D próprias de cada clone (evita sobrescrever o modelo do Link)
+    J3DModel* body_model = nullptr;
+    J3DModel* face_model = nullptr;
+    J3DModel* head_model = nullptr;
+    J3DModel* hand_model = nullptr;
+    J3DModel* sword_model = nullptr;
+    J3DModel* shield_model = nullptr;
+
+    // Colisor físico próprio do clone para aplicar dano real sem tocar na espada do Link
+    dCcD_Stts cc_stts;
+    dCcD_Sph at_sph;
+    bool cc_initialized = false;
 };
 
 static std::vector<LinkClone> g_clones;
 static bool g_c_left_was_pressed = false;
 
-static J3DModel* g_dark_body_model = nullptr;
-static J3DModel* g_dark_head_model = nullptr;
-static J3DModel* g_dark_face_model = nullptr;
-static J3DModel* g_dark_hand_model = nullptr;
-static bool g_models_loaded_attempted = false;
+static J3DModelData* g_dark_body_data = nullptr;
+static J3DModelData* g_dark_head_data = nullptr;
+static J3DModelData* g_dark_face_data = nullptr;
+static J3DModelData* g_dark_hand_data = nullptr;
+static bool g_bmd_checked = false;
 
 DEFINE_HOOK(&daAlink_c::draw, LinkDraw);
 
 static int get_link_exact_sword_damage() {
     u16 sword = dComIfGs_getSelectEquipSword();
-    if (sword == dItemNo_LIGHT_SWORD_e) {
-        return 4;
-    }
-    if (sword == dItemNo_MASTER_SWORD_e) {
-        return 2;
-    }
+    if (sword == dItemNo_LIGHT_SWORD_e) return 4;
+    if (sword == dItemNo_MASTER_SWORD_e) return 2;
     return 1;
 }
 
-static J3DModel* load_bmd_from_candidates(const char* filename, daAlink_c* link) {
+static J3DModelData* load_bmd_data_from_candidates(const char* filename) {
     std::vector<std::string> paths = {
         std::string("mods/dark_link/") + filename,
         std::string("dark_link/") + filename,
@@ -117,38 +127,52 @@ static J3DModel* load_bmd_from_candidates(const char* filename, daAlink_c* link)
         }
 
         if (model_data) {
-            mods::log::info("Modelo Dark Link carregado: {}", p.c_str());
-            return link->initModel(model_data, 0);
+            mods::log::info("BMD Dark Link carregado: {}", p.c_str());
+            return model_data;
         }
         _aligned_free(buf);
     }
     return nullptr;
 }
 
-static void ensure_dark_link_models_loaded(daAlink_c* link) {
-    if (g_models_loaded_attempted || !link) return;
-    g_models_loaded_attempted = true;
-
-    g_dark_body_model = load_bmd_from_candidates("dark_body.bmd", link);
-    g_dark_head_model = load_bmd_from_candidates("dark_head.bmd", link);
-    g_dark_face_model = load_bmd_from_candidates("dark_face.bmd", link);
-    g_dark_hand_model = load_bmd_from_candidates("dark_hand.bmd", link);
-}
-
-static void sync_and_draw_dark_part(daAlink_c* link, J3DModel* part_model, MtxP root_mtx) {
-    if (!part_model || !link->mpLinkModel) return;
-
-    part_model->setBaseTRMtx(root_mtx);
-    u16 src_joints = link->mpLinkModel->getModelData()->getJointNum();
-    u16 dst_joints = part_model->getModelData()->getJointNum();
-    u16 count = (src_joints < dst_joints) ? src_joints : dst_joints;
-
-    for (u16 j = 0; j < count; ++j) {
-        MTXCopy(link->mpLinkModel->getAnmMtx(j), part_model->getAnmMtx(j));
+static void init_clone_models_and_cc(LinkClone& clone, daAlink_c* link) {
+    if (!g_bmd_checked) {
+        g_bmd_checked = true;
+        g_dark_body_data = load_bmd_data_from_candidates("dark_body.bmd");
+        g_dark_head_data = load_bmd_data_from_candidates("dark_head.bmd");
+        g_dark_face_data = load_bmd_data_from_candidates("dark_face.bmd");
+        g_dark_hand_data = load_bmd_data_from_candidates("dark_hand.bmd");
     }
 
-    part_model->calc();
-    mDoExt_modelEntryDL(part_model);
+    // Cria instâncias J3DModel independentes para este clone
+    J3DModelData* body_src = g_dark_body_data ? g_dark_body_data : (link->mpLinkModel ? link->mpLinkModel->getModelData() : nullptr);
+    if (body_src) clone.body_model = mDoExt_J3DModel__create(body_src, 0x80000, 0x11000284);
+
+    J3DModelData* face_src = g_dark_face_data ? g_dark_face_data : (link->mpLinkFaceModel ? link->mpLinkFaceModel->getModelData() : nullptr);
+    if (face_src) clone.face_model = mDoExt_J3DModel__create(face_src, 0x80000, 0x11000284);
+
+    J3DModelData* head_src = g_dark_head_data ? g_dark_head_data : (link->mpLinkHatModel ? link->mpLinkHatModel->getModelData() : nullptr);
+    if (head_src) clone.head_model = mDoExt_J3DModel__create(head_src, 0x80000, 0x11000084);
+
+    J3DModelData* hand_src = g_dark_hand_data ? g_dark_hand_data : (link->mpLinkHandModel ? link->mpLinkHandModel->getModelData() : nullptr);
+    if (hand_src) clone.hand_model = mDoExt_J3DModel__create(hand_src, 0x80000, 0x11000084);
+
+    if (link->mSwordModel) {
+        clone.sword_model = mDoExt_J3DModel__create(link->mSwordModel->getModelData(), 0x80000, 0x11000084);
+    }
+    if (link->mShieldModel) {
+        clone.shield_model = mDoExt_J3DModel__create(link->mShieldModel->getModelData(), 0x80000, 0x11000084);
+    }
+
+    // Inicializa colisor próprio de ataque do clone
+    clone.cc_stts.Init(0xFF, 0xFF, link);
+    clone.at_sph.SetStts(&clone.cc_stts);
+    clone.at_sph.SetAtType(AT_TYPE_NORMAL_SWORD);
+    clone.at_sph.SetAtSpl(dCcG_At_Spl_UNK_0);
+    clone.at_sph.SetAtHitMark(1);
+    clone.at_sph.SetAtSe(1);
+    clone.at_sph.SetR(85.0f);
+    clone.cc_initialized = true;
 }
 
 static bool is_c_left_pressed() {
@@ -161,9 +185,7 @@ static int get_unlocked_hidden_skills_count() {
     int count = 0;
     static const u16 skill_bits[] = {0x2904, 0x2908, 0x2910, 0x2920, 0x2940, 0x2980, 0x2A01};
     for (u16 bit : skill_bits) {
-        if (dComIfGs_isEventBit(bit)) {
-            count++;
-        }
+        if (dComIfGs_isEventBit(bit)) count++;
     }
     return count;
 }
@@ -172,7 +194,6 @@ static CloneMoveType choose_clone_technique(int unlocked_skills) {
     if (unlocked_skills <= 0) {
         return (std::rand() % 4 == 0) ? MOVE_SHIELD_BASH : MOVE_BASIC_SLASH;
     }
-
     int roll = std::rand() % 100;
     if (roll < 38) return MOVE_BASIC_SLASH;
     if (roll < 54 && unlocked_skills >= 2) return MOVE_SHIELD_BASH;
@@ -183,9 +204,7 @@ static CloneMoveType choose_clone_technique(int unlocked_skills) {
 }
 
 static void spawn_single_clone(daAlink_c* link) {
-    if ((int)g_clones.size() >= MAX_CLONES) {
-        return;
-    }
+    if ((int)g_clones.size() >= MAX_CLONES) return;
 
     LinkClone clone;
     clone.active = true;
@@ -199,6 +218,7 @@ static void spawn_single_clone(daAlink_c* link) {
     clone.pos.z = link->current.pos.z + offset_side * cM_scos(side_angle);
     clone.angle_y = link->shape_angle.y;
 
+    init_clone_models_and_cc(clone, link);
     g_clones.push_back(clone);
 }
 
@@ -213,9 +233,7 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
 
     if (fopAcM_GetGroup(actor) == fopAc_ENEMY_e) {
         fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(actor);
-        if (enemy->health > 0) {
-            list->push_back(actor);
-        }
+        if (enemy->health > 0) list->push_back(actor);
         return nullptr;
     }
 
@@ -225,34 +243,31 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
 
     return nullptr;
 }
+static void draw_clone_part(J3DModel* part_model, J3DModel* ref_link_model, MtxP root_mtx) {
+    if (!part_model) return;
+    part_model->setBaseTRMtx(root_mtx);
+
+    if (ref_link_model) {
+        u16 src_joints = ref_link_model->getModelData()->getJointNum();
+        u16 dst_joints = part_model->getModelData()->getJointNum();
+        u16 count = (src_joints < dst_joints) ? src_joints : dst_joints;
+        for (u16 j = 0; j < count; ++j) {
+            MTXCopy(ref_link_model->getAnmMtx(j), part_model->getAnmMtx(j));
+        }
+    }
+
+    part_model->calc();
+    mDoExt_modelEntryDL(part_model);
+}
+
 static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
     daAlink_c* link = daAlink_getAlinkActorClass();
-    if (!link || g_clones.empty() || !link->mpLinkModel) {
+    if (!link || g_clones.empty()) {
         return HOOK_CONTINUE;
     }
 
-    ensure_dark_link_models_loaded(link);
-
-    Mtx orig_link_mtx, orig_sword_mtx, orig_sheath_mtx, orig_shield_mtx;
-    MTXCopy(link->mpLinkModel->getBaseTRMtx(), orig_link_mtx);
-    if (link->mSwordModel)  MTXCopy(link->mSwordModel->getBaseTRMtx(), orig_sword_mtx);
-    if (link->mSheathModel) MTXCopy(link->mSheathModel->getBaseTRMtx(), orig_sheath_mtx);
-    if (link->mShieldModel) MTXCopy(link->mShieldModel->getBaseTRMtx(), orig_shield_mtx);
-
-    J3DGXColorS10 dark_tint;
-    dark_tint.r = -110;
-    dark_tint.g = -110;
-    dark_tint.b = -100;
-    dark_tint.a = 0;
-
-    J3DGXColorS10 normal_tint;
-    normal_tint.r = 0;
-    normal_tint.g = 0;
-    normal_tint.b = 0;
-    normal_tint.a = 0;
-
-    for (const auto& clone : g_clones) {
-        if (!clone.active || clone.hp <= 0) continue;
+    for (auto& clone : g_clones) {
+        if (!clone.active || clone.hp <= 0 || !clone.body_model) continue;
 
         s16 render_angle = clone.angle_y;
         s16 pitch_angle = 0;
@@ -286,58 +301,31 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
         Mtx clone_root_mtx;
         MTXCopy(mDoMtx_stack_c::get(), clone_root_mtx);
 
-        link->mpLinkModel->setBaseTRMtx(clone_root_mtx);
-        link->mpLinkModel->calc();
+        // Desenha usando as instâncias próprias do clone (nunca toca nos modelos do jogador)
+        draw_clone_part(clone.body_model, link->mpLinkModel, clone_root_mtx);
+        draw_clone_part(clone.face_model, link->mpLinkModel, clone_root_mtx);
+        draw_clone_part(clone.head_model, link->mpLinkModel, clone_root_mtx);
+        draw_clone_part(clone.hand_model, link->mpLinkModel, clone_root_mtx);
 
-        if (g_dark_body_model) {
-            link->setWaterDropColor(&normal_tint);
-            sync_and_draw_dark_part(link, g_dark_body_model, clone_root_mtx);
-            if (g_dark_face_model) sync_and_draw_dark_part(link, g_dark_face_model, clone_root_mtx);
-            if (g_dark_head_model) sync_and_draw_dark_part(link, g_dark_head_model, clone_root_mtx);
-            if (g_dark_hand_model) sync_and_draw_dark_part(link, g_dark_hand_model, clone_root_mtx);
-        } else {
-            link->setWaterDropColor(&dark_tint);
-            mDoExt_modelEntryDL(link->mpLinkModel);
-            if (link->mpLinkFaceModel) mDoExt_modelEntryDL(link->mpLinkFaceModel);
-            if (link->mpLinkHatModel)  mDoExt_modelEntryDL(link->mpLinkHatModel);
-            if (link->mpLinkHandModel) mDoExt_modelEntryDL(link->mpLinkHandModel);
-            link->setWaterDropColor(&normal_tint);
-        }
-
-        if (link->mSwordModel) {
+        if (clone.sword_model) {
             mDoMtx_stack_c::copy(clone_root_mtx);
             mDoMtx_stack_c::transM(-28.0f, 75.0f, 35.0f);
             if (clone.attack_timer > CLONE_ATTACK_COOLDOWN - 12) {
                 mDoMtx_stack_c::XrotM(0x4000);
             }
-            link->mSwordModel->setBaseTRMtx(mDoMtx_stack_c::get());
-            link->mSwordModel->calc();
-            mDoExt_modelEntryDL(link->mSwordModel);
+            clone.sword_model->setBaseTRMtx(mDoMtx_stack_c::get());
+            clone.sword_model->calc();
+            mDoExt_modelEntryDL(clone.sword_model);
         }
 
-        if (link->mSheathModel) {
-            mDoMtx_stack_c::copy(clone_root_mtx);
-            mDoMtx_stack_c::transM(0.0f, 95.0f, -18.0f);
-            link->mSheathModel->setBaseTRMtx(mDoMtx_stack_c::get());
-            link->mSheathModel->calc();
-            mDoExt_modelEntryDL(link->mSheathModel);
-        }
-
-        if (link->mShieldModel) {
+        if (clone.shield_model) {
             mDoMtx_stack_c::copy(clone_root_mtx);
             mDoMtx_stack_c::transM(28.0f, 80.0f, 25.0f);
-            link->mShieldModel->setBaseTRMtx(mDoMtx_stack_c::get());
-            link->mShieldModel->calc();
-            mDoExt_modelEntryDL(link->mShieldModel);
+            clone.shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
+            clone.shield_model->calc();
+            mDoExt_modelEntryDL(clone.shield_model);
         }
     }
-
-    link->setWaterDropColor(&normal_tint);
-    link->mpLinkModel->setBaseTRMtx(orig_link_mtx);
-    link->mpLinkModel->calc();
-    if (link->mSwordModel)  { link->mSwordModel->setBaseTRMtx(orig_sword_mtx);  link->mSwordModel->calc(); }
-    if (link->mSheathModel) { link->mSheathModel->setBaseTRMtx(orig_sheath_mtx); link->mSheathModel->calc(); }
-    if (link->mShieldModel) { link->mShieldModel->setBaseTRMtx(orig_shield_mtx); link->mShieldModel->calc(); }
 
     return HOOK_CONTINUE;
 }
@@ -357,9 +345,7 @@ MOD_EXPORT ModResult mod_initialize(ModError*) {
 MOD_EXPORT ModResult mod_update(ModError*) {
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link) {
-        if (!g_clones.empty()) {
-            g_clones.clear();
-        }
+        if (!g_clones.empty()) g_clones.clear();
         return MOD_OK;
     }
 
@@ -369,9 +355,7 @@ MOD_EXPORT ModResult mod_update(ModError*) {
     }
     g_c_left_was_pressed = pressed_now;
 
-    if (g_clones.empty()) {
-        return MOD_OK;
-    }
+    if (g_clones.empty()) return MOD_OK;
 
     std::vector<fopAc_ac_c*> targets;
     fopAcM_Search(collect_targets_cb, &targets);
@@ -397,9 +381,7 @@ MOD_EXPORT ModResult mod_update(ModError*) {
         if (clone.hurt_cooldown > 0) clone.hurt_cooldown--;
         if (clone.guard_timer > 0) {
             clone.guard_timer--;
-            if (clone.guard_timer == 0) {
-                clone.is_guarding = false;
-            }
+            if (clone.guard_timer == 0) clone.is_guarding = false;
         }
 
         clone.is_moving = false;
@@ -413,6 +395,7 @@ MOD_EXPORT ModResult mod_update(ModError*) {
 
             clone.angle_y = cM_atan2s(dx, dz);
 
+            // Faz o inimigo encarar e priorizar o clone mais próximo
             if (fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
                 fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
                 float dist_to_link = fopAcM_searchActorDistanceXZ(link, target);
@@ -453,12 +436,16 @@ MOD_EXPORT ModResult mod_update(ModError*) {
                     }
                 }
 
-                // Aplica o dano exato da espada atual do jogador apenas no frame do impacto do golpe
-                if (clone.attack_timer == CLONE_ATTACK_COOLDOWN - 6 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
-                    fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
-                    if (enemy->health > 0) {
-                        enemy->health = std::max(0, enemy->health - exact_player_damage);
-                    }
+                // Dispara a esfera de ataque PRÓPRIA do clone com dano igual ao seu
+                if (clone.cc_initialized && clone.attack_timer > CLONE_ATTACK_COOLDOWN - 8) {
+                    cXyz hit_pos = clone.pos;
+                    hit_pos.y += 65.0f;
+                    hit_pos.x += 95.0f * cM_ssin(clone.angle_y);
+                    hit_pos.z += 95.0f * cM_scos(clone.angle_y);
+
+                    clone.at_sph.SetAtAtp(exact_player_damage);
+                    clone.at_sph.SetC(hit_pos);
+                    dComIfG_Ccsp()->Set(&clone.at_sph);
                 }
 
                 if (clone.attack_timer == 0 && !clone.is_guarding) {
@@ -471,27 +458,31 @@ MOD_EXPORT ModResult mod_update(ModError*) {
             clone.is_guarding = false;
             float follow_dist = 110.0f + 40.0f * (float)i;
             float dx = link->current.pos.x - clone.pos.x;
-float dz = link->current.pos.z - clone.pos.z;
-float dist = std::sqrt(dx * dx + dz * dz);
-clone.angle_y = cM_atan2s(dx, dz);
-if (dist > follow_dist) {
-clone.is_moving = true;
-if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
-clone.roll_timer = CLONE_ROLL_DURATION;
-clone.roll_cooldown = 24;
+            float dz = link->current.pos.z - clone.pos.z;
+            float dist = std::sqrt(dx * dx + dz * dz);
+
+            clone.angle_y = cM_atan2s(dx, dz);
+            if (dist > follow_dist) {
+                clone.is_moving = true;
+                if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
+                    clone.roll_timer = CLONE_ROLL_DURATION;
+                    clone.roll_cooldown = 24;
+                }
+                float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
+                clone.pos.x += (dx / dist) * current_speed;
+                clone.pos.z += (dz / dist) * current_speed;
+                clone.pos.y = link->current.pos.y;
+            }
+        }
+
+        ++i;
+    }
+
+    return MOD_OK;
 }
-float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
-clone.pos.x += (dx / dist) * current_speed;
-clone.pos.z += (dz / dist) * current_speed;
-clone.pos.y = link->current.pos.y;
-}
-}
-++i;
-}
-return MOD_OK;
-}
+
 MOD_EXPORT ModResult mod_shutdown(ModError*) {
-g_clones.clear();
-return MOD_OK;
+    g_clones.clear();
+    return MOD_OK;
 }
 }
