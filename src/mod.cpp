@@ -72,9 +72,11 @@ static void spawn_single_clone(daAlink_c* link) {
     mods::log::info("Clone #{} invocado com {} coracoes ({} HP)!", g_clones.size(), CLONE_HEARTS, clone.hp);
 }
 
-// Busca todos os inimigos ativos na sala para divisão proporcional
-static fopAc_ac_c* collect_enemy_cb(fopAc_ac_c* actor, void* data) {
+// Assinatura exata exigida por fopAcIt_JudgeFunc: void* (*)(void*, void*)
+static void* collect_enemy_cb(void* actor_ptr, void* data) {
+    fopAc_ac_c* actor = static_cast<fopAc_ac_c*>(actor_ptr);
     if (!actor) return nullptr;
+
     auto* list = static_cast<std::vector<fopAc_ac_c*>*>(data);
     if (fopAcM_GetGroup(actor) == fopAc_ENEMY_e) {
         fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(actor);
@@ -221,4 +223,5 @@ MOD_EXPORT ModResult mod_shutdown(ModError*) {
     return MOD_OK;
 }
 }
+
 
