@@ -73,7 +73,7 @@ static void spawn_single_clone(daAlink_c* link) {
 }
 
 // Busca todos os inimigos ativos na sala para divisão proporcional
-static void* collect_enemy_cb(fopAc_ac_c* actor, void* data) {
+static fopAc_ac_c* collect_enemy_cb(fopAc_ac_c* actor, void* data) {
     if (!actor) return nullptr;
     auto* list = static_cast<std::vector<fopAc_ac_c*>*>(data);
     if (fopAcM_GetGroup(actor) == fopAc_ENEMY_e) {
@@ -91,26 +91,22 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
         return HOOK_CONTINUE;
     }
 
-    // Salva a matriz original do Link antes de desenhar os clones
     Mtx orig_mtx;
     MTXCopy(link->mpLinkModel->getBaseTRMtx(), orig_mtx);
 
     for (const auto& clone : g_clones) {
         if (!clone.active || clone.hp <= 0) continue;
 
-        // Monta a posição e rotação do clone no mundo 3D
         mDoMtx_stack_c::transS(clone.pos.x, clone.pos.y, clone.pos.z);
         mDoMtx_stack_c::YrotM(clone.angle_y);
         link->mpLinkModel->setBaseTRMtx(mDoMtx_stack_c::get());
         link->mpLinkModel->calc();
 
-        // Desenha corpo, rosto, gorro e mãos do clone
         link->basicModelDraw(link->mpLinkModel);
         if (link->mpLinkFaceModel) link->basicModelDraw(link->mpLinkFaceModel);
         if (link->mpLinkHatModel)  link->basicModelDraw(link->mpLinkHatModel);
         if (link->mpLinkHandModel) link->basicModelDraw(link->mpLinkHandModel);
 
-        // Copia a espada e o escudo atuais do Link com suas formas e cores
         if (link->mSwordModel) {
             link->mSwordModel->setBaseTRMtx(link->getRightItemMatrix());
             link->basicModelDraw(link->mSwordModel);
@@ -125,7 +121,6 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
         }
     }
 
-    // Restaura a matriz original do Link
     link->mpLinkModel->setBaseTRMtx(orig_mtx);
     link->mpLinkModel->calc();
 
@@ -154,7 +149,6 @@ MOD_EXPORT ModResult mod_update(ModError*) {
         return MOD_OK;
     }
 
-    // 1. Invoca 1 clone por aperto no C-Esquerdo / D-Pad Esquerdo
     bool pressed_now = is_c_left_pressed();
     if (pressed_now && !g_c_left_was_pressed) {
         spawn_single_clone(link);
@@ -165,7 +159,6 @@ MOD_EXPORT ModResult mod_update(ModError*) {
         return MOD_OK;
     }
 
-    // 2. Coleta todos os inimigos da área e ordena do mais próximo ao mais distante do Link
     std::vector<fopAc_ac_c*> enemies;
     fopAcM_Search(collect_enemy_cb, &enemies);
 
@@ -173,7 +166,6 @@ MOD_EXPORT ModResult mod_update(ModError*) {
         return fopAcM_searchActorDistanceXZ(link, a) < fopAcM_searchActorDistanceXZ(link, b);
     });
 
-    // 3. Atualiza cada clone com divisão proporcional de alvos
     for (size_t i = 0; i < g_clones.size(); ) {
         LinkClone& clone = g_clones[i];
         if (!clone.active || clone.hp <= 0) {
@@ -186,30 +178,25 @@ MOD_EXPORT ModResult mod_update(ModError*) {
         }
 
         if (!enemies.empty()) {
-            // Divisão proporcional: cada clone pega um alvo distinto; excedentes pegam os mais próximos
             fopAc_ac_c* target = enemies[i % enemies.size()];
 
             float dx = target->current.pos.x - clone.pos.x;
             float dz = target->current.pos.z - clone.pos.z;
             float dist = std::sqrt(dx * dx + dz * dz);
 
-            // Gira o clone na direção do inimigo atribuído
             clone.angle_y = cM_atan2s(dx, dz);
 
             if (dist > CLONE_ATTACK_RANGE) {
-                // Avança até o alcance de combate
                 clone.pos.x += (dx / dist) * CLONE_MOVE_SPEED;
                 clone.pos.z += (dz / dist) * CLONE_MOVE_SPEED;
                 clone.pos.y = target->current.pos.y;
             } else if (clone.attack_timer == 0) {
-                // Desfere golpe de espada e aplica dano proporcional ao poder da espada equipada
                 fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
                 int sword_power = (dComIfGs_getSelectEquipSword() == dItemNo_MASTER_SWORD_e) ? 2 : 1;
                 enemy->health = std::max(0, enemy->health - sword_power);
                 clone.attack_timer = CLONE_ATTACK_COOLDOWN;
             }
         } else {
-            // Sem inimigos na sala: acompanha o Link em formação
             float follow_dist = 110.0f + 40.0f * (float)i;
             float dx = link->current.pos.x - clone.pos.x;
             float dz = link->current.pos.z - clone.pos.z;
@@ -234,3 +221,4 @@ MOD_EXPORT ModResult mod_shutdown(ModError*) {
     return MOD_OK;
 }
 }
+
