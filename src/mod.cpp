@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <malloc.h>
 #include <string>
 #include <vector>
 
@@ -90,9 +91,12 @@ static J3DModel* load_bmd_from_candidates(const char* filename, daAlink_c* link)
         if (size <= 0) continue;
         file.seekg(0, std::ios::beg);
 
-        u8* buf = new u8[static_cast<size_t>(size)];
+        // Alinhamento de 32 bytes exigido pelo carregador J3DModelLoaderDataBase
+        u8* buf = static_cast<u8*>(_aligned_malloc(static_cast<size_t>(size), 32));
+        if (!buf) continue;
+
         if (!file.read(reinterpret_cast<char*>(buf), size)) {
-            delete[] buf;
+            _aligned_free(buf);
             continue;
         }
 
@@ -102,10 +106,10 @@ static J3DModel* load_bmd_from_candidates(const char* filename, daAlink_c* link)
         }
 
         if (model_data) {
-            mods::log::info("Carregado modelo Dark Link: {}", p.c_str());
+            mods::log::info("Modelo Dark Link carregado: {}", p.c_str());
             return link->initModel(model_data, 0);
         }
-        delete[] buf;
+        _aligned_free(buf);
     }
     return nullptr;
 }
@@ -124,6 +128,8 @@ static void sync_and_draw_dark_part(daAlink_c* link, J3DModel* part_model, MtxP 
     if (!part_model || !link->mpLinkModel) return;
 
     part_model->setBaseTRMtx(root_mtx);
+    part_model->calc();
+
     u16 src_joints = link->mpLinkModel->getModelData()->getJointNum();
     u16 dst_joints = part_model->getModelData()->getJointNum();
     u16 count = (src_joints < dst_joints) ? src_joints : dst_joints;
@@ -217,13 +223,17 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
 
     ensure_dark_link_models_loaded(link);
 
-    Mtx orig_mtx;
-    MTXCopy(link->mpLinkModel->getBaseTRMtx(), orig_mtx);
+    // Salva todas as matrizes originais do Link e de suas armas para restaurar no final
+    Mtx orig_link_mtx, orig_sword_mtx, orig_sheath_mtx, orig_shield_mtx;
+    MTXCopy(link->mpLinkModel->getBaseTRMtx(), orig_link_mtx);
+    if (link->mSwordModel)  MTXCopy(link->mSwordModel->getBaseTRMtx(), orig_sword_mtx);
+    if (link->mSheathModel) MTXCopy(link->mSheathModel->getBaseTRMtx(), orig_sheath_mtx);
+    if (link->mShieldModel) MTXCopy(link->mShieldModel->getBaseTRMtx(), orig_shield_mtx);
 
     J3DGXColorS10 dark_tint;
-    dark_tint.r = -120;
-    dark_tint.g = -120;
-    dark_tint.b = -110;
+    dark_tint.r = -110;
+    dark_tint.g = -110;
+    dark_tint.b = -100;
     dark_tint.a = 0;
 
     J3DGXColorS10 normal_tint;
@@ -231,8 +241,6 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
     normal_tint.g = 0;
     normal_tint.b = 0;
     normal_tint.a = 0;
-
-    link->setWaterDropColor(&dark_tint);
 
     for (const auto& clone : g_clones) {
         if (!clone.active || clone.hp <= 0) continue;
@@ -266,54 +274,61 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
             mDoMtx_stack_c::XrotM(pitch_angle);
         }
 
-        link->mpLinkModel->setBaseTRMtx(mDoMtx_stack_c::get());
+        Mtx clone_root_mtx;
+        MTXCopy(mDoMtx_stack_c::get(), clone_root_mtx);
+
+        link->mpLinkModel->setBaseTRMtx(clone_root_mtx);
         link->mpLinkModel->calc();
 
+        // Usa o modelo .bmd do Dark Link se carregado, ou o modelo do Link com tonalidade escura
         if (g_dark_body_model) {
-            sync_and_draw_dark_part(link, g_dark_body_model, mDoMtx_stack_c::get());
+            link->setWaterDropColor(&normal_tint);
+            sync_and_draw_dark_part(link, g_dark_body_model, clone_root_mtx);
+            if (g_dark_face_model) sync_and_draw_dark_part(link, g_dark_face_model, clone_root_mtx);
+            if (g_dark_head_model) sync_and_draw_dark_part(link, g_dark_head_model, clone_root_mtx);
+            if (g_dark_hand_model) sync_and_draw_dark_part(link, g_dark_hand_model, clone_root_mtx);
         } else {
+            link->setWaterDropColor(&dark_tint);
             link->basicModelDraw(link->mpLinkModel);
+            if (link->mpLinkFaceModel) link->basicModelDraw(link->mpLinkFaceModel);
+            if (link->mpLinkHatModel)  link->basicModelDraw(link->mpLinkHatModel);
+            if (link->mpLinkHandModel) link->basicModelDraw(link->mpLinkHandModel);
+            link->setWaterDropColor(&normal_tint);
         }
 
-        if (g_dark_face_model) {
-            sync_and_draw_dark_part(link, g_dark_face_model, link->getHeadMtx());
-        } else if (link->mpLinkFaceModel) {
-            link->basicModelDraw(link->mpLinkFaceModel);
-        }
-
-        if (g_dark_head_model) {
-            sync_and_draw_dark_part(link, g_dark_head_model, link->getHeadMtx());
-        } else if (link->mpLinkHatModel) {
-            link->basicModelDraw(link->mpLinkHatModel);
-        }
-
-        if (g_dark_hand_model) {
-            sync_and_draw_dark_part(link, g_dark_hand_model, mDoMtx_stack_c::get());
-        } else if (link->mpLinkHandModel) {
-            link->basicModelDraw(link->mpLinkHandModel);
-        }
-
-        link->setWaterDropColor(&normal_tint);
-
+        // Posiciona espada, bainha e escudo diretamente na matriz do clone
         if (link->mSwordModel) {
-            link->mSwordModel->setBaseTRMtx(link->getRightItemMatrix());
+            mDoMtx_stack_c::copy(clone_root_mtx);
+            mDoMtx_stack_c::transM(-28.0f, 75.0f, 35.0f);
+            if (clone.attack_timer > CLONE_ATTACK_COOLDOWN - 12) {
+                mDoMtx_stack_c::XrotM(0x4000);
+            }
+            link->mSwordModel->setBaseTRMtx(mDoMtx_stack_c::get());
             link->basicModelDraw(link->mSwordModel);
         }
+
         if (link->mSheathModel) {
-            link->mSheathModel->setBaseTRMtx(link->getLinkBackBone1Matrix());
+            mDoMtx_stack_c::copy(clone_root_mtx);
+            mDoMtx_stack_c::transM(0.0f, 95.0f, -18.0f);
+            link->mSheathModel->setBaseTRMtx(mDoMtx_stack_c::get());
             link->basicModelDraw(link->mSheathModel);
         }
+
         if (link->mShieldModel) {
-            link->mShieldModel->setBaseTRMtx(link->getLeftItemMatrix());
+            mDoMtx_stack_c::copy(clone_root_mtx);
+            mDoMtx_stack_c::transM(28.0f, 80.0f, 25.0f);
+            link->mShieldModel->setBaseTRMtx(mDoMtx_stack_c::get());
             link->basicModelDraw(link->mShieldModel);
         }
-
-        link->setWaterDropColor(&dark_tint);
     }
 
+    // Restaura integralmente as matrizes originais do seu Link e das suas armas
     link->setWaterDropColor(&normal_tint);
-    link->mpLinkModel->setBaseTRMtx(orig_mtx);
+    link->mpLinkModel->setBaseTRMtx(orig_link_mtx);
     link->mpLinkModel->calc();
+    if (link->mSwordModel)  link->mSwordModel->setBaseTRMtx(orig_sword_mtx);
+    if (link->mSheathModel) link->mSheathModel->setBaseTRMtx(orig_sheath_mtx);
+    if (link->mShieldModel) link->mShieldModel->setBaseTRMtx(orig_shield_mtx);
 
     return HOOK_CONTINUE;
 }
@@ -330,8 +345,7 @@ static void trigger_clone_sword_hitbox(daAlink_c* link, const LinkClone& clone, 
     link->mAtCps[0].SetAtType(AT_TYPE_NORMAL_SWORD);
     link->mAtCps[0].SetAtSpl(dCcG_At_Spl_UNK_0);
     link->mAtCps[0].SetR(65.0f);
-        link->mAtCps[0].SetStartEnd(start_pos, end_pos);
-
+    link->mAtCps[0].SetStartEnd(start_pos, end_pos);
     dComIfG_Ccsp()->Set(&link->mAtCps[0]);
 }
 
@@ -449,35 +463,33 @@ MOD_EXPORT ModResult mod_update(ModError*) {
                     int damage = base_sword_power;
                     if (clone.current_move == MOVE_MORTAL_DRAW || clone.current_move == MOVE_GREAT_SPIN) {
                         damage *= 2;
-                    } else if (clone.current_move == MOVE_HELM_SPLITTER) {
-                        damage += 1;
-                    }
-                    trigger_clone_sword_hitbox(link, clone, damage);
-                }
-
-                if (clone.attack_timer == 0 && !clone.is_guarding) {
-                    clone.current_move = choose_clone_technique(unlocked_skills);
-                    link->seStartSystem(Z2SE_AL_SWORD_SWING_S);
-                    clone.attack_timer = CLONE_ATTACK_COOLDOWN;
-                }
-            }
-        } else {
-            clone.is_guarding = false;
-            float follow_dist = 110.0f + 40.0f * (float)i;
-            float dx = link->current.pos.x - clone.pos.x;
-            float dz = link->current.pos.z - clone.pos.z;
-            float dist = std::sqrt(dx * dx + dz * dz);
-
-            clone.angle_y = cM_atan2s(dx, dz);
-            if (dist > follow_dist) {
-                clone.is_moving = true;
-                if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
-                    clone.roll_timer = CLONE_ROLL_DURATION;
-                    clone.roll_cooldown = 24;
-                }
-                float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
-                clone.pos.x += (dx / dist) * current_speed;
-                clone.pos.z += (dz / dist) * current_speed;
+} else if (clone.current_move == MOVE_HELM_SPLITTER) {
+damage += 1;
+}
+trigger_clone_sword_hitbox(link, clone, damage);
+}
+if (clone.attack_timer == 0 && !clone.is_guarding) {
+clone.current_move = choose_clone_technique(unlocked_skills);
+link->seStartSystem(Z2SE_AL_SWORD_SWING_S);
+clone.attack_timer = CLONE_ATTACK_COOLDOWN;
+}
+}
+} else {
+clone.is_guarding = false;
+float follow_dist = 110.0f + 40.0f * (float)i;
+float dx = link->current.pos.x - clone.pos.x;
+float dz = link->current.pos.z - clone.pos.z;
+float dist = std::sqrt(dx * dx + dz * dz);
+clone.angle_y = cM_atan2s(dx, dz);
+if (dist > follow_dist) {
+clone.is_moving = true;
+if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
+clone.roll_timer = CLONE_ROLL_DURATION;
+clone.roll_cooldown = 24;
+}
+float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
+clone.pos.x += (dx / dist) * current_speed;
+clone.pos.z += (dz / dist) * current_speed;
 clone.pos.y = link->current.pos.y;
 }
 }
