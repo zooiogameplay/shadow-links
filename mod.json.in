@@ -1,7 +1,7 @@
 {
-  "id": "com.example.my_mod",
-  "name": "My Mod",
+  "id": "com.custom.clones_link",
+  "name": "Clones do Link (Ate 7 / 16 Coracoes)",
   "version": "@PROJECT_VERSION@",
-  "author": "You",
-  "description": "An example Dusklight mod"
+  "author": "Custom",
+  "description": "Invoca ate 7 clones com 16 coracoes pelo botao C-Esquerdo, com IA de combate proporcional e tecnicas ocultas."
 }
