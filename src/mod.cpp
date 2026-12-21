@@ -59,7 +59,6 @@ struct LinkClone {
     bool cc_initialized = false;
 };
 
-// Array estático fixo (nunca realoca memória, evitando crash no dComIfG_Ccsp)
 static LinkClone g_clones[MAX_CLONES];
 static bool g_c_left_was_pressed = false;
 
@@ -88,8 +87,11 @@ static int get_link_exact_sword_damage() {
 }
 
 static bool is_c_left_pressed() {
-    bool dpad_left = (mDoCPd_c::getTrig(0) & PAD_BUTTON_LEFT) != 0;
-    bool cstick_left = (mDoCPd_c::getSubStickX(0) < -0.6f);
+    // Lê D-Pad Esquerdo (hold ou trig) e C-Stick Esquerdo para funcionar em qualquer mapeamento
+    u32 trig = mDoCPd_c::getTrig(0);
+    u32 hold = mDoCPd_c::getHold(0);
+    bool dpad_left = ((trig | hold) & PAD_BUTTON_LEFT) != 0;
+    bool cstick_left = (mDoCPd_c::getSubStickX(0) < -0.55f);
     return dpad_left || cstick_left;
 }
 
@@ -141,7 +143,7 @@ static void spawn_single_clone(daAlink_c* link) {
     clone.is_moving = false;
     clone.current_move = MOVE_BASIC_SLASH;
 
-    float offset_side = ((active_count % 2 == 0) ? 1.0f : -1.0f) * (90.0f + 45.0f * (active_count / 2));
+    float offset_side = ((active_count % 2 == 0) ? 1.0f : -1.0f) * (100.0f + 50.0f * (active_count / 2));
     s16 side_angle = link->shape_angle.y + 0x4000;
 
     clone.pos.x = link->current.pos.x + offset_side * cM_ssin(side_angle);
@@ -156,9 +158,13 @@ static void spawn_single_clone(daAlink_c* link) {
         clone.at_sph.SetAtSpl(dCcG_At_Spl_UNK_0);
         clone.at_sph.SetAtHitMark(1);
         clone.at_sph.SetAtSe(1);
-        clone.at_sph.SetR(85.0f);
+        clone.at_sph.SetR(95.0f);
         clone.cc_initialized = true;
     }
+
+    // Toca som de invocação para confirmar que o botão ativou o clone
+    link->seStartSystem(Z2SE_SY_CURSOR_OK);
+    mods::log::info("Clone #{} invocado na posicao ({}, {}, {})!", active_count + 1, clone.pos.x, clone.pos.y, clone.pos.z);
 }
 
 static void* collect_targets_cb(void* actor_ptr, void* data) {
@@ -182,11 +188,10 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
 
     return nullptr;
 }
-// Hook POST em daAlink_c::draw: executa DEPOIS do seu Link e das suas armas já terem sido desenhados
-static void on_link_draw_post(ModContext*, void*, void*, void*) {
+static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link || get_active_clone_count() == 0 || !link->mpLinkModel) {
-        return;
+        return HOOK_CONTINUE;
     }
 
     Mtx orig_link_mtx, orig_sword_mtx, orig_sheath_mtx, orig_shield_mtx;
@@ -244,13 +249,13 @@ static void on_link_draw_post(ModContext*, void*, void*, void*) {
         MTXCopy(mDoMtx_stack_c::get(), clone_root_mtx);
 
         link->mpLinkModel->setBaseTRMtx(clone_root_mtx);
-        link->mpLinkModel->calc();
 
+        // mDoExt_modelUpdateDL calcula e envia a display list direto para a GPU no pass da cena
         link->setWaterDropColor(&dark_tint);
-        link->basicModelDraw(link->mpLinkModel);
-        if (link->mpLinkFaceModel) link->basicModelDraw(link->mpLinkFaceModel);
-        if (link->mpLinkHatModel)  link->basicModelDraw(link->mpLinkHatModel);
-        if (link->mpLinkHandModel) link->basicModelDraw(link->mpLinkHandModel);
+        mDoExt_modelUpdateDL(link->mpLinkModel);
+        if (link->mpLinkFaceModel) mDoExt_modelUpdateDL(link->mpLinkFaceModel);
+        if (link->mpLinkHatModel)  mDoExt_modelUpdateDL(link->mpLinkHatModel);
+        if (link->mpLinkHandModel) mDoExt_modelUpdateDL(link->mpLinkHandModel);
         link->setWaterDropColor(&normal_tint);
 
         if (link->mSwordModel) {
@@ -260,21 +265,21 @@ static void on_link_draw_post(ModContext*, void*, void*, void*) {
                 mDoMtx_stack_c::XrotM(0x4000);
             }
             link->mSwordModel->setBaseTRMtx(mDoMtx_stack_c::get());
-            link->basicModelDraw(link->mSwordModel);
+            mDoExt_modelUpdateDL(link->mSwordModel);
         }
 
         if (link->mSheathModel) {
             mDoMtx_stack_c::copy(clone_root_mtx);
             mDoMtx_stack_c::transM(0.0f, 95.0f, -18.0f);
             link->mSheathModel->setBaseTRMtx(mDoMtx_stack_c::get());
-            link->basicModelDraw(link->mSheathModel);
+            mDoExt_modelUpdateDL(link->mSheathModel);
         }
 
         if (link->mShieldModel) {
             mDoMtx_stack_c::copy(clone_root_mtx);
             mDoMtx_stack_c::transM(28.0f, 80.0f, 25.0f);
             link->mShieldModel->setBaseTRMtx(mDoMtx_stack_c::get());
-            link->basicModelDraw(link->mShieldModel);
+            mDoExt_modelUpdateDL(link->mShieldModel);
         }
     }
 
@@ -284,14 +289,16 @@ static void on_link_draw_post(ModContext*, void*, void*, void*) {
     if (link->mSwordModel)  link->mSwordModel->setBaseTRMtx(orig_sword_mtx);
     if (link->mSheathModel) link->mSheathModel->setBaseTRMtx(orig_sheath_mtx);
     if (link->mShieldModel) link->mShieldModel->setBaseTRMtx(orig_shield_mtx);
+
+    return HOOK_CONTINUE;
 }
 
 extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
     clear_all_clones();
 
-    if (mods::hook::add_post<LinkDraw>(on_link_draw_post) != MOD_OK) {
-        mods::log::error("Falha ao registrar hook post em daAlink_c::draw");
+    if (mods::hook::add_pre<LinkDraw>(on_link_draw_pre) != MOD_OK) {
+        mods::log::error("Falha ao registrar hook em daAlink_c::draw");
         return MOD_ERROR;
     }
 
@@ -399,6 +406,7 @@ MOD_EXPORT ModResult mod_update(ModError*) {
                     hit_pos.x += 95.0f * cM_ssin(clone.angle_y);
                     hit_pos.z += 95.0f * cM_scos(clone.angle_y);
 
+                    clone.at_sph.OnAtSPrmBit(1);
                     clone.at_sph.SetAtAtp(exact_player_damage);
                     clone.at_sph.SetC(hit_pos);
                     dComIfG_Ccsp()->Set(&clone.at_sph);
@@ -425,7 +433,7 @@ MOD_EXPORT ModResult mod_update(ModError*) {
                     clone.roll_cooldown = 24;
                 }
                 float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
-                clone.pos.x += (dx / dist) * current_speed;
+clone.pos.x += (dx / dist) * current_speed;
 clone.pos.z += (dz / dist) * current_speed;
 clone.pos.y = link->current.pos.y;
 }
