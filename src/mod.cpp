@@ -338,7 +338,7 @@ if (fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
 fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
 enemy->health = std::max(0, enemy->health - damage);
 // Ativa sinal de dano/impacto no inimigo para ele reagir ao golpe
-enemy->mDamageTimer = 10;
+
 }
 link->seStartSystem(Z2SE_AL_SWORD_SWING_S);
 clone.attack_timer = CLONE_ATTACK_COOLDOWN;
