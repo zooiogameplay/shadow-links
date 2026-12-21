@@ -24,12 +24,12 @@ static constexpr int MAX_CLONES = 7;
 static constexpr int CLONE_HEARTS = 16;
 static constexpr int CLONE_MAX_HP = CLONE_HEARTS * 4;
 static constexpr float CLONE_RUN_SPEED = 16.0f;
-static constexpr float CLONE_ROLL_SPEED = 26.0f;
-static constexpr float CLONE_ROLL_DIST = 260.0f;
-static constexpr float CLONE_ATTACK_RANGE = 145.0f;
-static constexpr int CLONE_ATTACK_COOLDOWN = 30;
-static constexpr int CLONE_ROLL_DURATION = 16;
-static constexpr int CLONE_GUARD_DURATION = 24;
+static constexpr float CLONE_ROLL_SPEED = 25.0f;
+static constexpr float CLONE_ROLL_DIST = 300.0f;
+static constexpr float CLONE_ATTACK_RANGE = 135.0f;
+static constexpr int CLONE_ATTACK_COOLDOWN = 28;
+static constexpr int CLONE_ROLL_DURATION = 15;
+static constexpr int CLONE_GUARD_DURATION = 22;
 
 enum CloneMoveType {
     MOVE_BASIC_SLASH = 0,
@@ -157,25 +157,32 @@ static void spawn_single_clone(daAlink_c* link) {
         clone.at_sph.SetAtSpl(dCcG_At_Spl_UNK_0);
         clone.at_sph.SetAtHitMark(1);
         clone.at_sph.SetAtSe(1);
-        clone.at_sph.SetR(95.0f);
+        clone.at_sph.SetR(110.0f);
         clone.cc_initialized = true;
     }
 
     link->seStartSystem(Z2SE_SY_CURSOR_OK);
 }
 
+// Filtra apenas inimigos reais no chão (mesma altura aproximada do Link) e outros jogadores
 static void* collect_targets_cb(void* actor_ptr, void* data) {
     fopAc_ac_c* actor = static_cast<fopAc_ac_c*>(actor_ptr);
     if (!actor) return nullptr;
 
     daAlink_c* local_link = daAlink_getAlinkActorClass();
-    if (actor == local_link) return nullptr;
+    if (!local_link || actor == local_link) return nullptr;
+
+    // Ignora atores decorativos ou voadores muito acima/abaixo do chão
+    float dy = std::abs(actor->current.pos.y - local_link->current.pos.y);
+    if (dy > 300.0f) return nullptr;
 
     auto* list = static_cast<std::vector<fopAc_ac_c*>*>(data);
 
     if (fopAcM_GetGroup(actor) == fopAc_ENEMY_e) {
         fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(actor);
-        if (enemy->health > 0) list->push_back(actor);
+        if (enemy->health > 0 && enemy->health < 5000) {
+            list->push_back(actor);
+        }
         return nullptr;
     }
 
@@ -185,6 +192,7 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
 
     return nullptr;
 }
+
 static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link || get_active_clone_count() == 0 || !link->mpLinkModel) {
@@ -209,52 +217,63 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
     normal_tint.b = 0;
     normal_tint.a = 0;
 
+    // Desabilita temporariamente o callback de morfema do rosto/corpo para o J3D desenhar o clone sem pular
+    auto orig_cb = link->mpLinkModel->getUserArea();
+
     for (int i = 0; i < MAX_CLONES; ++i) {
         const LinkClone& clone = g_clones[i];
         if (!clone.active || clone.hp <= 0) continue;
 
         s16 render_angle = clone.angle_y;
-        s16 pitch_angle = 0;
         float y_offset = 0.0f;
         float forward_lunge = 0.0f;
 
         if (clone.roll_timer > 0) {
             float progress = 1.0f - (static_cast<float>(clone.roll_timer) / CLONE_ROLL_DURATION);
-            pitch_angle = static_cast<s16>(progress * 0xFFFF);
-            y_offset = 35.0f * std::sin(progress * 3.14159f);
+            y_offset = 20.0f * std::sin(progress * 3.14159f);
+            render_angle += static_cast<s16>(progress * 0xFFFF);
         } else if (clone.attack_timer > CLONE_ATTACK_COOLDOWN - 12) {
             forward_lunge = 35.0f;
             if (clone.current_move == MOVE_GREAT_SPIN) {
                 render_angle += static_cast<s16>((CLONE_ATTACK_COOLDOWN - clone.attack_timer) * 0x1555);
-            } else if (clone.current_move == MOVE_HELM_SPLITTER) {
-                y_offset = 45.0f;
             }
         } else if (clone.is_moving) {
-            y_offset = std::abs(std::sin(clone.anim_tick * 0.35f)) * 10.0f;
+            y_offset = std::abs(std::sin(clone.anim_tick * 0.35f)) * 8.0f;
         }
 
         float rx = clone.pos.x + forward_lunge * cM_ssin(clone.angle_y);
         float rz = clone.pos.z + forward_lunge * cM_scos(clone.angle_y);
 
+        // Mantém sempre na altura do chão (clone.pos.y)
         mDoMtx_stack_c::transS(rx, clone.pos.y + y_offset, rz);
         mDoMtx_stack_c::YrotM(render_angle);
-        if (pitch_angle != 0) {
-            mDoMtx_stack_c::XrotM(pitch_angle);
-        }
 
         Mtx clone_root_mtx;
         MTXCopy(mDoMtx_stack_c::get(), clone_root_mtx);
 
-        // Desenha o corpo do clone no pass atual da GPU usando basicModelDraw
         link->mpLinkModel->setBaseTRMtx(clone_root_mtx);
         link->mpLinkModel->calc();
+
         link->setWaterDropColor(&dark_tint);
         link->basicModelDraw(link->mpLinkModel);
-        if (link->mpLinkFaceModel) { link->mpLinkFaceModel->calc(); link->basicModelDraw(link->mpLinkFaceModel); }
-        if (link->mpLinkHatModel)  { link->mpLinkHatModel->calc();  link->basicModelDraw(link->mpLinkHatModel); }
-        if (link->mpLinkHandModel) { link->mpLinkHandModel->calc(); link->basicModelDraw(link->mpLinkHandModel); }
+        if (link->mpLinkFaceModel) {
+            link->mpLinkFaceModel->setBaseTRMtx(clone_root_mtx);
+            link->mpLinkFaceModel->calc();
+            link->basicModelDraw(link->mpLinkFaceModel);
+        }
+        if (link->mpLinkHatModel) {
+            link->mpLinkHatModel->setBaseTRMtx(clone_root_mtx);
+            link->mpLinkHatModel->calc();
+            link->basicModelDraw(link->mpLinkHatModel);
+        }
+        if (link->mpLinkHandModel) {
+            link->mpLinkHandModel->setBaseTRMtx(clone_root_mtx);
+            link->mpLinkHandModel->calc();
+            link->basicModelDraw(link->mpLinkHandModel);
+        }
         link->setWaterDropColor(&normal_tint);
 
+        // Equipamentos na altura natural do corpo (y = 75..95 acima do chão)
         if (link->mSwordModel) {
             mDoMtx_stack_c::copy(clone_root_mtx);
             mDoMtx_stack_c::transM(-28.0f, 75.0f, 35.0f);
@@ -280,6 +299,7 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
         }
     }
 
+    link->mpLinkModel->setUserArea(orig_cb);
     link->setWaterDropColor(&normal_tint);
     link->mpLinkModel->setBaseTRMtx(orig_link_mtx);
     link->mpLinkModel->calc();
@@ -347,6 +367,8 @@ MOD_EXPORT ModResult mod_update(ModError*) {
         }
 
         clone.is_moving = false;
+        // Mantém o clone sempre preso ao plano do chão do Link para nunca voar
+        clone.pos.y = link->current.pos.y;
 
         if (!targets.empty()) {
             fopAc_ac_c* target = targets[current_clone_order % targets.size()];
@@ -373,14 +395,13 @@ MOD_EXPORT ModResult mod_update(ModError*) {
 
                 if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
                     clone.roll_timer = CLONE_ROLL_DURATION;
-                    clone.roll_cooldown = 24;
+                    clone.roll_cooldown = 28;
                     link->seStartSystem(Z2SE_AL_V_SOTOMO_ROLL);
                 }
 
                 float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
                 clone.pos.x += (dx / dist) * current_speed;
                 clone.pos.z += (dz / dist) * current_speed;
-                clone.pos.y = target->current.pos.y;
             } else {
                 if (clone.attack_timer > 0 && !clone.is_guarding && (std::rand() % 100) < 25) {
                     clone.is_guarding = true;
@@ -397,6 +418,7 @@ MOD_EXPORT ModResult mod_update(ModError*) {
                     }
                 }
 
+                // Aplica colisão de espada E reduz o HP real do inimigo no momento do corte
                 if (clone.cc_initialized && clone.attack_timer > CLONE_ATTACK_COOLDOWN - 8) {
                     cXyz hit_pos = clone.pos;
                     hit_pos.y += 65.0f;
@@ -407,32 +429,39 @@ MOD_EXPORT ModResult mod_update(ModError*) {
                     clone.at_sph.SetAtAtp(exact_player_damage);
                     clone.at_sph.SetC(hit_pos);
                     dComIfG_Ccsp()->Set(&clone.at_sph);
-                }
 
-                if (clone.attack_timer == 0 && !clone.is_guarding) {
-                    clone.current_move = choose_clone_technique(unlocked_skills);
-                    link->seStartSystem(Z2SE_AL_SWORD_SWING_S);
-                    clone.attack_timer = CLONE_ATTACK_COOLDOWN;
-                }
-            }
-        } else {
-            clone.is_guarding = false;
-            float follow_dist = 110.0f + 40.0f * (float)current_clone_order;
-            float dx = link->current.pos.x - clone.pos.x;
-            float dz = link->current.pos.z - clone.pos.z;
-            float dist = std::sqrt(dx * dx + dz * dz);
-
-            clone.angle_y = cM_atan2s(dx, dz);
-            if (dist > follow_dist) {
-                clone.is_moving = true;
-                if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
-                    clone.roll_timer = CLONE_ROLL_DURATION;
-                    clone.roll_cooldown = 24;
-                }
+                    if (clone.attack_timer == CLONE_ATTACK_COOLDOWN - 4 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
+                        fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
+                        if (enemy->health > 0) {
+                            enemy->health = std::max(0, enemy->health - exact_player_damage);
+                            if (enemy->health == 0) {
+                                fopAcM_delete(target);
+                            }
+                        }
+}
+}
+if (clone.attack_timer == 0 && !clone.is_guarding) {
+clone.current_move = choose_clone_technique(unlocked_skills);
+link->seStartSystem(Z2SE_AL_SWORD_SWING_S);
+clone.attack_timer = CLONE_ATTACK_COOLDOWN;
+}
+}
+} else {
+clone.is_guarding = false;
+float follow_dist = 110.0f + 40.0f * (float)current_clone_order;
+float dx = link->current.pos.x - clone.pos.x;
+float dz = link->current.pos.z - clone.pos.z;
+float dist = std::sqrt(dx * dx + dz * dz);
+clone.angle_y = cM_atan2s(dx, dz);
+if (dist > follow_dist) {
+clone.is_moving = true;
+if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
+clone.roll_timer = CLONE_ROLL_DURATION;
+clone.roll_cooldown = 28;
+}
 float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
 clone.pos.x += (dx / dist) * current_speed;
 clone.pos.z += (dz / dist) * current_speed;
-clone.pos.y = link->current.pos.y;
 }
 }
 }
