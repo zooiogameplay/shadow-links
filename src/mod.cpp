@@ -4,7 +4,6 @@
 #include "mods/svc/log.hpp"
 
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
-#include "JSystem/J3DGraphBase/J3DSys.h"
 #include "d/actor/d_a_alink.h"
 #include "d/d_com_inf_game.h"
 #include "d/d_kankyo.h"
@@ -59,9 +58,8 @@ struct DarkCloneActor : public fopAc_ac_c {
     bool is_guarding;
     bool is_moving;
     CloneMoveType current_move;
-    dKy_tevstr_c tev_str;
+    Mtx actor_mtx;
 
-    J3DModel* body_mdl;
     J3DModel* sword_mdl;
     J3DModel* sheath_mdl;
     J3DModel* shield_mdl;
@@ -79,10 +77,6 @@ static int clone_solid_heap_cb(fopAc_ac_c* base_actor) {
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link) return 0;
 
-    // Cria instâncias J3DModel próprias dentro da SolidHeap do clone (nunca toca nos modelos do jogador!)
-    if (link->mpLinkModel && link->mpLinkModel->getModelData()) {
-        self->body_mdl = mDoExt_J3DModel__create(link->mpLinkModel->getModelData(), 0x80000, 0x11000284);
-    }
     if (link->mSwordModel && link->mSwordModel->getModelData()) {
         self->sword_mdl = mDoExt_J3DModel__create(link->mSwordModel->getModelData(), 0x80000, 0x11000084);
     }
@@ -113,14 +107,19 @@ static int clone_actor_create(void* ptr) {
     self->is_moving = false;
     self->current_move = MOVE_BASIC_SLASH;
 
-    self->body_mdl = nullptr;
     self->sword_mdl = nullptr;
     self->sheath_mdl = nullptr;
     self->shield_mdl = nullptr;
 
-    if (!fopAcM_entrySolidHeap(self, clone_solid_heap_cb, 0x180000)) {
+    if (!fopAcM_entrySolidHeap(self, clone_solid_heap_cb, 0x60000)) {
         return cPhs_ERROR_e;
     }
+
+    mDoMtx_stack_c::transS(self->current.pos.x, self->current.pos.y, self->current.pos.z);
+    mDoMtx_stack_c::YrotM(self->shape_angle.y);
+    MTXCopy(mDoMtx_stack_c::get(), self->actor_mtx);
+    fopAcM_SetMtx(self, self->actor_mtx);
+    fopAcM_setCullSizeBox(self, -100.0f, -50.0f, -100.0f, 100.0f, 200.0f, 100.0f);
 
     return cPhs_COMPLEATE_e;
 }
@@ -374,7 +373,7 @@ static int clone_actor_draw(void* ptr) {
         return 1;
     }
 
-    g_env_light.settingTevStruct(0, &self->current.pos, &self->tev_str);
+    g_env_light.settingTevStruct(0, &self->current.pos, &self->tevStr);
 
     s16 render_angle = self->shape_angle.y;
     s16 wobble_z = 0;
@@ -420,44 +419,31 @@ static int clone_actor_draw(void* ptr) {
     if (pitch_x != 0) mDoMtx_stack_c::XrotM(pitch_x);
     if (wobble_z != 0) mDoMtx_stack_c::ZrotM(wobble_z);
 
-    Mtx root_mtx;
-    MTXCopy(mDoMtx_stack_c::get(), root_mtx);
+    MTXCopy(mDoMtx_stack_c::get(), self->actor_mtx);
 
-    // Desenha o corpo 3D próprio do clone usando a mesma função mDoExt_modelUpdateDL que funcionou para as armas!
-    if (self->body_mdl && link->mpLinkModel) {
-        self->body_mdl->setBaseTRMtx(root_mtx);
-        u16 src_j = link->mpLinkModel->getModelData()->getJointNum();
-u16 dst_j = self->body_mdl->getModelData()->getJointNum();
-u16 cnt = (src_j < dst_j) ? src_j : dst_j;
-for (u16 j = 0; j < cnt; ++j) {
-MTXCopy(link->mpLinkModel->getAnmMtx(j), self->body_mdl->getAnmMtx(j));
-}
-g_env_light.setLightTevColorType_MAJI(self->body_mdl, &self->tev_str);
-mDoExt_modelUpdateDL(self->body_mdl);
-}
-if (self->sword_mdl) {
-mDoMtx_stack_c::copy(root_mtx);
-if (is_slashing && self->current_move != MOVE_SHIELD_BASH) {
-s16 swing_yaw = (s16)((0.5f - slash_progress) * 24000.0f);
-mDoMtx_stack_c::YrotM(swing_yaw);
+    if (self->sword_mdl) {
+        mDoMtx_stack_c::copy(self->actor_mtx);
+        if (is_slashing && self->current_move != MOVE_SHIELD_BASH) {
+            s16 swing_yaw = (s16)((0.5f - slash_progress) * 24000.0f);
+            mDoMtx_stack_c::YrotM(swing_yaw);
 mDoMtx_stack_c::transM(-10.0f, 75.0f, 55.0f);
 mDoMtx_stack_c::XrotM(0x4000);
 } else {
 mDoMtx_stack_c::transM(-28.0f, 75.0f, 35.0f);
 }
 self->sword_mdl->setBaseTRMtx(mDoMtx_stack_c::get());
-g_env_light.setLightTevColorType_MAJI(self->sword_mdl, &self->tev_str);
+g_env_light.setLightTevColorType_MAJI(self->sword_mdl, &self->tevStr);
 mDoExt_modelUpdateDL(self->sword_mdl);
 }
 if (self->sheath_mdl) {
-mDoMtx_stack_c::copy(root_mtx);
+mDoMtx_stack_c::copy(self->actor_mtx);
 mDoMtx_stack_c::transM(0.0f, 95.0f, -18.0f);
 self->sheath_mdl->setBaseTRMtx(mDoMtx_stack_c::get());
-g_env_light.setLightTevColorType_MAJI(self->sheath_mdl, &self->tev_str);
+g_env_light.setLightTevColorType_MAJI(self->sheath_mdl, &self->tevStr);
 mDoExt_modelUpdateDL(self->sheath_mdl);
 }
 if (self->shield_mdl) {
-mDoMtx_stack_c::copy(root_mtx);
+mDoMtx_stack_c::copy(self->actor_mtx);
 if (is_slashing && self->current_move == MOVE_SHIELD_BASH) {
 mDoMtx_stack_c::transM(0.0f, 85.0f, 65.0f);
 mDoMtx_stack_c::XrotM(-0x1800);
@@ -467,7 +453,7 @@ mDoMtx_stack_c::transM(0.0f, 85.0f, 44.0f);
 mDoMtx_stack_c::transM(28.0f, 80.0f, 25.0f);
 }
 self->shield_mdl->setBaseTRMtx(mDoMtx_stack_c::get());
-g_env_light.setLightTevColorType_MAJI(self->shield_mdl, &self->tev_str);
+g_env_light.setLightTevColorType_MAJI(self->shield_mdl, &self->tevStr);
 mDoExt_modelUpdateDL(self->shield_mdl);
 }
 return 1;
@@ -554,8 +540,7 @@ mods::log::error("Falha ao registrar DarkCloneActor no ActorService");
 return MOD_ERROR;
 }
 }
-if (mods::hook::add_post<LinkExecute>(on_link_execute_post) != MOD_OK) {
-
+if (mods::hook::add_post(on_link_execute_post) != MOD_OK) {
 mods::log::error("Falha ao registrar hook post em daAlink_c::execute");
 return MOD_ERROR;
 }
