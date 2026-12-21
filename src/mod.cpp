@@ -50,9 +50,6 @@ enum CloneMoveType {
     MOVE_GREAT_SPIN
 };
 
-// =========================================================================
-// ATOR REAL DO DARK LINK (Registrado no sistema fopAcM do jogo)
-// =========================================================================
 class DarkLinkActor : public fopAc_ac_c {
 public:
     J3DModel* body_model;
@@ -206,8 +203,6 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
 
     return nullptr;
 }
-
-// Callback de alocação dentro do SolidHeap oficial do ator
 static int DarkLink_CreateHeap(fopAc_ac_c* i_this) {
     DarkLinkActor* actor = static_cast<DarkLinkActor*>(i_this);
     daAlink_c* link = daAlink_getAlinkActorClass();
@@ -260,13 +255,12 @@ static int DarkLink_Create(void* i_this) {
     fopAcM_SetMtx(actor, actor->body_model->getBaseTRMtx());
     fopAcM_setCullSizeBox(actor, -100.0f, -50.0f, -100.0f, 100.0f, 200.0f, 100.0f);
 
-    // Cilindro físico de corpo (para inimigos enxergarem e baterem no clone) + esfera de espada
     actor->cc_stts.Init(0xFE, 0xFF, actor);
     actor->body_cyl.SetStts(&actor->cc_stts);
     actor->body_cyl.SetR(45.0f);
     actor->body_cyl.SetH(140.0f);
     actor->body_cyl.OnTgSetBit();
-    actor->body_cyl.SetTgType(AT_TYPE_ALL);
+    actor->body_cyl.SetTgType(0xFFFFFFFF);
 
     actor->at_sph.SetStts(&actor->cc_stts);
     actor->at_sph.SetAtType(AT_TYPE_NORMAL_SWORD);
@@ -296,7 +290,6 @@ static int DarkLink_Execute(void* i_this) {
         if (actor->guard_timer == 0) actor->is_guarding = false;
     }
 
-    // Verifica se o cilindro de corpo levou golpe de algum inimigo
     if (actor->body_cyl.ChkTgHit() && actor->hurt_cooldown == 0 && actor->roll_timer == 0) {
         actor->body_cyl.ClrTgHit();
         if (actor->is_guarding && dComIfGs_getSelectEquipShield() != dItemNo_NONE_e) {
@@ -422,7 +415,6 @@ static int DarkLink_Execute(void* i_this) {
 
     return 1;
 }
-
 static void sync_and_draw_part(J3DModel* part, J3DModel* ref_link, MtxP mtx, dKy_tevstr_c* tev) {
     if (!part) return;
     part->setBaseTRMtx(mtx);
@@ -445,142 +437,170 @@ static int DarkLink_Draw(void* i_this) {
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!actor->models_ready || !actor->body_model) return 1;
 
-// Configura a iluminação real do cenário para o ator do Dark Link aparecer na GPU!
-g_env_light.settingTevStruct(0, &actor->current.pos, &actor->tevStr);
-s16 render_angle = actor->shape_angle.y;
-float y_offset = 0.0f;
-float forward_lunge = 0.0f;
-if (actor->roll_timer > 0) {
-float progress = 1.0f - (static_cast(actor->roll_timer) / CLONE_ROLL_DURATION);
-y_offset = 20.0f * std::sin(progress * 3.14159f);
-render_angle += static_cast(progress * 0xFFFF);
-} else if (actor->attack_timer > CLONE_ATTACK_COOLDOWN - 12) {
-forward_lunge = 38.0f;
-if (actor->current_move == MOVE_GREAT_SPIN) {
-render_angle += static_cast((CLONE_ATTACK_COOLDOWN - actor->attack_timer) * 0x1555);
+    g_env_light.settingTevStruct(0, &actor->current.pos, &actor->tevStr);
+
+    s16 render_angle = actor->shape_angle.y;
+    float y_offset = 0.0f;
+    float forward_lunge = 0.0f;
+
+    if (actor->roll_timer > 0) {
+        float progress = 1.0f - ((float)actor->roll_timer / (float)CLONE_ROLL_DURATION);
+        y_offset = 20.0f * std::sin(progress * 3.14159f);
+        render_angle += (s16)(progress * 65535.0f);
+    } else if (actor->attack_timer > CLONE_ATTACK_COOLDOWN - 12) {
+        forward_lunge = 38.0f;
+        if (actor->current_move == MOVE_GREAT_SPIN) {
+            render_angle += (s16)((CLONE_ATTACK_COOLDOWN - actor->attack_timer) * 0x1555);
+        }
+    } else if (actor->is_moving) {
+        y_offset = std::abs(std::sin(actor->anim_tick * 0.35f)) * 8.0f;
+    }
+
+    if (actor->hurt_cooldown > 25) {
+        forward_lunge = -25.0f;
+    }
+
+    float rx = actor->current.pos.x + forward_lunge * cM_ssin(actor->shape_angle.y);
+    float rz = actor->current.pos.z + forward_lunge * cM_scos(actor->shape_angle.y);
+
+    mDoMtx_stack_c::transS(rx, actor->current.pos.y + y_offset, rz);
+    mDoMtx_stack_c::YrotM(render_angle);
+
+    Mtx root_mtx;
+    MTXCopy(mDoMtx_stack_c::get(), root_mtx);
+
+    J3DModel* ref_link = link ? link->mpLinkModel : nullptr;
+    sync_and_draw_part(actor->body_model, ref_link, root_mtx, &actor->tevStr);
+    sync_and_draw_part(actor->face_model, ref_link, root_mtx, &actor->tevStr);
+    sync_and_draw_part(actor->head_model, ref_link, root_mtx, &actor->tevStr);
+    sync_and_draw_part(actor->hand_model, ref_link, root_mtx, &actor->tevStr);
+
+    if (actor->sword_model) {
+        mDoMtx_stack_c::copy(root_mtx);
+        mDoMtx_stack_c::transM(-28.0f, 75.0f, 35.0f);
+        if (actor->attack_timer > CLONE_ATTACK_COOLDOWN - 12) {
+            mDoMtx_stack_c::XrotM(0x4000);
+            mDoMtx_stack_c::transM(0.0f, -15.0f, 30.0f);
+        }
+        actor->sword_model->setBaseTRMtx(mDoMtx_stack_c::get());
+        g_env_light.setLightTevColorType_MAJI(actor->sword_model, &actor->tevStr);
+        mDoExt_modelUpdateDL(actor->sword_model);
+    }
+
+    if (actor->sheath_model) {
+        mDoMtx_stack_c::copy(root_mtx);
+        mDoMtx_stack_c::transM(0.0f, 95.0f, -18.0f);
+        actor->sheath_model->setBaseTRMtx(mDoMtx_stack_c::get());
+        g_env_light.setLightTevColorType_MAJI(actor->sheath_model, &actor->tevStr);
+        mDoExt_modelUpdateDL(actor->sheath_model);
+    }
+
+    if (actor->shield_model) {
+        mDoMtx_stack_c::copy(root_mtx);
+        if (actor->is_guarding) {
+            mDoMtx_stack_c::transM(0.0f, 85.0f, 42.0f);
+        } else {
+            mDoMtx_stack_c::transM(28.0f, 80.0f, 25.0f);
+        }
+        actor->shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
+        g_env_light.setLightTevColorType_MAJI(actor->shield_model, &actor->tevStr);
+        mDoExt_modelUpdateDL(actor->shield_model);
+    }
+
+    return 1;
 }
-} else if (actor->is_moving) {
-y_offset = std::abs(std::sin(actor->anim_tick * 0.35f)) * 8.0f;
-}
-if (actor->hurt_cooldown > 25) {
-forward_lunge = -25.0f;
-}
-float rx = actor->current.pos.x + forward_lunge * cM_ssin(actor->shape_angle.y);
-float rz = actor->current.pos.z + forward_lunge * cM_scos(actor->shape_angle.y);
-mDoMtx_stack_c::transS(rx, actor->current.pos.y + y_offset, rz);
-mDoMtx_stack_c::YrotM(render_angle);
-Mtx root_mtx;
-MTXCopy(mDoMtx_stack_c::get(), root_mtx);
-J3DModel* ref_link = link ? link->mpLinkModel : nullptr;
-sync_and_draw_part(actor->body_model, ref_link, root_mtx, &actor->tevStr);
-sync_and_draw_part(actor->face_model, ref_link, root_mtx, &actor->tevStr);
-sync_and_draw_part(actor->head_model, ref_link, root_mtx, &actor->tevStr);
-sync_and_draw_part(actor->hand_model, ref_link, root_mtx, &actor->tevStr);
-if (actor->sword_model) {
-mDoMtx_stack_c::copy(root_mtx);
-mDoMtx_stack_c::transM(-28.0f, 75.0f, 35.0f);
-if (actor->attack_timer > CLONE_ATTACK_COOLDOWN - 12) {
-mDoMtx_stack_c::XrotM(0x4000);
-mDoMtx_stack_c::transM(0.0f, -15.0f, 30.0f);
-}
-actor->sword_model->setBaseTRMtx(mDoMtx_stack_c::get());
-g_env_light.setLightTevColorType_MAJI(actor->sword_model, &actor->tevStr);
-mDoExt_modelUpdateDL(actor->sword_model);
-}
-if (actor->sheath_model) {
-mDoMtx_stack_c::copy(root_mtx);
-mDoMtx_stack_c::transM(0.0f, 95.0f, -18.0f);
-actor->sheath_model->setBaseTRMtx(mDoMtx_stack_c::get());
-g_env_light.setLightTevColorType_MAJI(actor->sheath_model, &actor->tevStr);
-mDoExt_modelUpdateDL(actor->sheath_model);
-}
-if (actor->shield_model) {
-mDoMtx_stack_c::copy(root_mtx);
-if (actor->is_guarding) {
-mDoMtx_stack_c::transM(0.0f, 85.0f, 42.0f);
-} else {
-mDoMtx_stack_c::transM(28.0f, 80.0f, 25.0f);
-}
-actor->shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
-g_env_light.setLightTevColorType_MAJI(actor->shield_model, &actor->tevStr);
-mDoExt_modelUpdateDL(actor->shield_model);
-}
-return 1;
-}
+
 static int DarkLink_IsDelete(void*) { return 1; }
 static int DarkLink_Delete(void*) { return 1; }
+
 static actor_method_class g_dark_link_methods = {
-{
-{
-DarkLink_Create,
-DarkLink_Delete,
-DarkLink_Execute,
-DarkLink_IsDelete,
-},
-DarkLink_Draw,
-},
-{0}
+    {
+        {
+            DarkLink_Create,
+            DarkLink_Delete,
+            DarkLink_Execute,
+            DarkLink_IsDelete,
+        },
+        DarkLink_Draw,
+    },
+    {0}
 };
+
 static actor_process_profile_definition g_dark_link_profile = {
-{
-{
-LAYER_DEFAULT,
-7,
-0xFFFD,
-DARK_LINK_PROC_ID,
-&g_fpcLf_Method.base,
-sizeof(DarkLinkActor),
-0,
-0,
-},
-&g_dark_link_methods.base,
-0,
-},
-&g_dark_link_methods,
-fopAcStts_UNK_0x40000_e | fopAcStts_CULL_e,
-fopAc_ACTOR_e,
-fopAc_CULLBOX_CUSTOM_e,
+    {
+        {
+            LAYER_DEFAULT,
+            7,
+            0xFFFD,
+            DARK_LINK_PROC_ID,
+            &g_fpcLf_Method.base,
+            sizeof(DarkLinkActor),
+            0,
+            0,
+        },
+        &g_dark_link_methods.base,
+        0,
+    },
+    &g_dark_link_methods,
+    (u32)(fopAcStts_UNK_0x40000_e | fopAcStts_CULL_e),
+    fopAc_ACTOR_e,
+    fopAc_CULLBOX_CUSTOM_e,
 };
+
+struct ProfileGetArgs {
+    s16 profname;
+};
+
 static HookAction on_profile_get_pre(ModContext*, void*, void* args, void* ret) {
-s16 profname = static_cast<s16>(args);
-if (profname == DARK_LINK_PROC_ID) {
-static_cast<process_profile_definition*>(ret) = &g_dark_link_profile.base.base;
-return HOOK_SKIP;
+    auto* a = static_cast<ProfileGetArgs*>(args);
+    if (a && a->profname == DARK_LINK_PROC_ID) {
+        *static_cast<process_profile_definition**>(ret) = &g_dark_link_profile.base.base;
+        return HOOK_STOP;
+    }
+    return HOOK_CONTINUE;
 }
-return HOOK_CONTINUE;
-}
+
 extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
-if (mods::hook::add_pre(on_profile_get_pre) != MOD_OK) {
-mods::log::error("Falha ao registrar hook em fpcPf_Get");
-return MOD_ERROR;
+    if (mods::hook::add_pre<ProfileGetHook>(on_profile_get_pre) != MOD_OK) {
+        mods::log::error("Falha ao registrar hook em fpcPf_Get");
+        return MOD_ERROR;
+    }
+    return MOD_OK;
 }
-return MOD_OK;
-}
+
 MOD_EXPORT ModResult mod_update(ModError*) {
-daAlink_c* link = daAlink_getAlinkActorClass();
-if (!link) return MOD_OK;
-u32 trig = mDoCPd_c::getTrig(0);
-u32 hold = mDoCPd_c::getHold(0);
-bool pressed_now = (((trig | hold) & PAD_BUTTON_LEFT) != 0) || (mDoCPd_c::getSubStickX(0) < -0.55f);
-if (pressed_now && !g_c_left_was_pressed) {
-int active_clones = 0;
-fopAcM_Search(count_clones_cb, &active_clones);
-if (active_clones < MAX_CLONES) {
-float offset_side = ((active_clones % 2 == 0) ? 1.0f : -1.0f) * (100.0f + 50.0f * (active_clones / 2));
-s16 side_angle = link->shape_angle.y + 0x4000;
-cXyz spawn_pos;
-spawn_pos.x = link->current.pos.x + offset_side * cM_ssin(side_angle);
-spawn_pos.y = link->current.pos.y;
-spawn_pos.z = link->current.pos.z + offset_side * cM_scos(side_angle);
-fopAcM_create(DARK_LINK_PROC_ID, static_cast(active_clones), &spawn_pos, fopAcM_GetRoomNo(link), &link->shape_angle, nullptr, -1);
-link->seStartSystem(Z2SE_SY_CURSOR_OK);
+    daAlink_c* link = daAlink_getAlinkActorClass();
+    if (!link) return MOD_OK;
+
+    u32 trig = mDoCPd_c::getTrig(0);
+    u32 hold = mDoCPd_c::getHold(0);
+    bool pressed_now = (((trig | hold) & PAD_BUTTON_LEFT) != 0) || (mDoCPd_c::getSubStickX(0) < -0.55f);
+
+    if (pressed_now && !g_c_left_was_pressed) {
+        int active_clones = 0;
+        fopAcM_Search(count_clones_cb, &active_clones);
+
+        if (active_clones < MAX_CLONES) {
+            float offset_side = ((active_clones % 2 == 0) ? 1.0f : -1.0f) * (100.0f + 50.0f * (active_clones / 2));
+            s16 side_angle = link->shape_angle.y + 0x4000;
+
+            cXyz spawn_pos;
+            spawn_pos.x = link->current.pos.x + offset_side * cM_ssin(side_angle);
+            spawn_pos.y = link->current.pos.y;
+            spawn_pos.z = link->current.pos.z + offset_side * cM_scos(side_angle);
+
+            fopAcM_create(DARK_LINK_PROC_ID, (u32)active_clones, &spawn_pos, fopAcM_GetRoomNo(link), &link->shape_angle, nullptr, -1);
+            link->seStartSystem(Z2SE_SY_CURSOR_OK);
+        }
+    }
+    g_c_left_was_pressed = pressed_now;
+
+    return MOD_OK;
 }
-}
-g_c_left_was_pressed = pressed_now;
-return MOD_OK;
-}
+
 MOD_EXPORT ModResult mod_shutdown(ModError*) {
-return MOD_OK;
+    return MOD_OK;
 }
 }
+
