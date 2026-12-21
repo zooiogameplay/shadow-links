@@ -8,6 +8,7 @@
 #include "d/d_com_inf_game.h"
 #include "f_op/f_op_actor_mng.h"
 #include "m_Do/m_Do_controller_pad.h"
+#include "m_Do/m_Do_ext.h"
 #include "m_Do/m_Do_mtx.h"
 
 #include <algorithm>
@@ -31,7 +32,7 @@ static constexpr float CLONE_RUN_SPEED = 16.0f;
 static constexpr float CLONE_ROLL_SPEED = 26.0f;
 static constexpr float CLONE_ROLL_DIST = 260.0f;
 static constexpr float CLONE_ATTACK_RANGE = 145.0f;
-static constexpr int CLONE_ATTACK_COOLDOWN = 28;
+static constexpr int CLONE_ATTACK_COOLDOWN = 30;
 static constexpr int CLONE_ROLL_DURATION = 16;
 static constexpr int CLONE_GUARD_DURATION = 24;
 
@@ -71,15 +72,14 @@ static bool g_models_loaded_attempted = false;
 DEFINE_HOOK(&daAlink_c::draw, LinkDraw);
 
 static int get_link_exact_sword_damage() {
-    // Retorna exatamente o mesmo dano da espada equipada pelo jogador
     u16 sword = dComIfGs_getSelectEquipSword();
     if (sword == dItemNo_LIGHT_SWORD_e) {
-        return 4; // Master Sword Iluminada (Palace of Twilight)
+        return 4;
     }
     if (sword == dItemNo_MASTER_SWORD_e) {
-        return 2; // Master Sword padrão
+        return 2;
     }
-    return 1; // Espada de Madeira / Ordon
+    return 1;
 }
 
 static J3DModel* load_bmd_from_candidates(const char* filename, daAlink_c* link) {
@@ -135,13 +135,6 @@ static void ensure_dark_link_models_loaded(daAlink_c* link) {
     g_dark_hand_model = load_bmd_from_candidates("dark_hand.bmd", link);
 }
 
-// A função que faltava: chama entry() + basicModelDraw() para o J3D realmente renderizar o modelo na tela!
-static void render_j3d_model_visible(daAlink_c* link, J3DModel* model) {
-    if (!model) return;
-    model->entry();
-    link->basicModelDraw(model);
-}
-
 static void sync_and_draw_dark_part(daAlink_c* link, J3DModel* part_model, MtxP root_mtx) {
     if (!part_model || !link->mpLinkModel) return;
 
@@ -155,7 +148,7 @@ static void sync_and_draw_dark_part(daAlink_c* link, J3DModel* part_model, MtxP 
     }
 
     part_model->calc();
-    render_j3d_model_visible(link, part_model);
+    mDoExt_modelEntryDL(part_model);
 }
 
 static bool is_c_left_pressed() {
@@ -304,10 +297,10 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
             if (g_dark_hand_model) sync_and_draw_dark_part(link, g_dark_hand_model, clone_root_mtx);
         } else {
             link->setWaterDropColor(&dark_tint);
-            render_j3d_model_visible(link, link->mpLinkModel);
-            render_j3d_model_visible(link, link->mpLinkFaceModel);
-            render_j3d_model_visible(link, link->mpLinkHatModel);
-            render_j3d_model_visible(link, link->mpLinkHandModel);
+            mDoExt_modelEntryDL(link->mpLinkModel);
+            if (link->mpLinkFaceModel) mDoExt_modelEntryDL(link->mpLinkFaceModel);
+            if (link->mpLinkHatModel)  mDoExt_modelEntryDL(link->mpLinkHatModel);
+            if (link->mpLinkHandModel) mDoExt_modelEntryDL(link->mpLinkHandModel);
             link->setWaterDropColor(&normal_tint);
         }
 
@@ -319,7 +312,7 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
             }
             link->mSwordModel->setBaseTRMtx(mDoMtx_stack_c::get());
             link->mSwordModel->calc();
-            render_j3d_model_visible(link, link->mSwordModel);
+            mDoExt_modelEntryDL(link->mSwordModel);
         }
 
         if (link->mSheathModel) {
@@ -327,7 +320,7 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
             mDoMtx_stack_c::transM(0.0f, 95.0f, -18.0f);
             link->mSheathModel->setBaseTRMtx(mDoMtx_stack_c::get());
             link->mSheathModel->calc();
-            render_j3d_model_visible(link, link->mSheathModel);
+            mDoExt_modelEntryDL(link->mSheathModel);
         }
 
         if (link->mShieldModel) {
@@ -335,7 +328,7 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
             mDoMtx_stack_c::transM(28.0f, 80.0f, 25.0f);
             link->mShieldModel->setBaseTRMtx(mDoMtx_stack_c::get());
             link->mShieldModel->calc();
-            render_j3d_model_visible(link, link->mShieldModel);
+            mDoExt_modelEntryDL(link->mShieldModel);
         }
     }
 
@@ -347,32 +340,6 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
     if (link->mShieldModel) { link->mShieldModel->setBaseTRMtx(orig_shield_mtx); link->mShieldModel->calc(); }
 
     return HOOK_CONTINUE;
-}
-
-static void trigger_clone_sword_hitbox(daAlink_c* link, const LinkClone& clone, fopAc_ac_c* target, int exact_damage) {
-    cXyz start_pos = clone.pos;
-    start_pos.y += 65.0f;
-
-    cXyz end_pos = start_pos;
-    end_pos.x += 165.0f * cM_ssin(clone.angle_y);
-    end_pos.z += 165.0f * cM_scos(clone.angle_y);
-
-    // Ativa hitbox física real do jogo com o mesmo dano e tipo da espada do Link
-    
-    link->mAtCps[0].SetAtAtp(exact_damage);
-    link->mAtCps[0].SetAtType(daAlink_c::getSwordAtType());
-    link->mAtCps[0].SetAtSpl(dCcG_At_Spl_UNK_0);
-    link->mAtCps[0].SetR(75.0f);
-    link->mAtCps[0].SetStartEnd(start_pos, end_pos);
-    dComIfG_Ccsp()->Set(&link->mAtCps[0]);
-
-    // Garante aplicação do dano exato no primeiro frame do golpe caso o inimigo não use colisor padrão
-    if (clone.attack_timer == CLONE_ATTACK_COOLDOWN - 4 && target && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
-        fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
-        if (enemy->health > 0) {
-            enemy->health = std::max(0, enemy->health - exact_damage);
-        }
-    }
 }
 
 extern "C" {
@@ -446,7 +413,6 @@ MOD_EXPORT ModResult mod_update(ModError*) {
 
             clone.angle_y = cM_atan2s(dx, dz);
 
-            // Faz o inimigo priorizar o clone mais próximo e virar o ataque para ele
             if (fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
                 fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
                 float dist_to_link = fopAcM_searchActorDistanceXZ(link, target);
@@ -480,25 +446,31 @@ MOD_EXPORT ModResult mod_update(ModError*) {
                 if (dist < 95.0f && clone.hurt_cooldown == 0 && clone.roll_timer == 0) {
                     if (clone.is_guarding && dComIfGs_getSelectEquipShield() != dItemNo_NONE_e) {
                         link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
-clone.hurt_cooldown = 30;
-} else {
-clone.hp -= 4;
-clone.hurt_cooldown = 40;
-}
-}
-if (clone.attack_timer > CLONE_ATTACK_COOLDOWN - 8) {
-trigger_clone_sword_hitbox(link, clone, target, exact_player_damage);
-}
-if (clone.attack_timer == 0 && !clone.is_guarding) {
-clone.current_move = choose_clone_technique(unlocked_skills);
-link->seStartSystem(Z2SE_AL_SWORD_SWING_S);
-clone.attack_timer = CLONE_ATTACK_COOLDOWN;
-}
-}
-} else {
-clone.is_guarding = false;
-float follow_dist = 110.0f + 40.0f * (float)i;
-float dx = link->current.pos.x - clone.pos.x;
+                        clone.hurt_cooldown = 30;
+                    } else {
+                        clone.hp -= 4;
+                        clone.hurt_cooldown = 40;
+                    }
+                }
+
+                // Aplica o dano exato da espada atual do jogador apenas no frame do impacto do golpe
+                if (clone.attack_timer == CLONE_ATTACK_COOLDOWN - 6 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
+                    fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
+                    if (enemy->health > 0) {
+                        enemy->health = std::max(0, enemy->health - exact_player_damage);
+                    }
+                }
+
+                if (clone.attack_timer == 0 && !clone.is_guarding) {
+                    clone.current_move = choose_clone_technique(unlocked_skills);
+                    link->seStartSystem(Z2SE_AL_SWORD_SWING_S);
+                    clone.attack_timer = CLONE_ATTACK_COOLDOWN;
+                }
+            }
+        } else {
+            clone.is_guarding = false;
+            float follow_dist = 110.0f + 40.0f * (float)i;
+            float dx = link->current.pos.x - clone.pos.x;
 float dz = link->current.pos.z - clone.pos.z;
 float dist = std::sqrt(dx * dx + dz * dz);
 clone.angle_y = cM_atan2s(dx, dz);
