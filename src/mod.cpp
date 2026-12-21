@@ -2,7 +2,6 @@
 #include "mods/svc/hook.hpp"
 #include "mods/svc/log.hpp"
 
-#include "JSystem/J3DGraphBase/J3DSys.h"
 #include "d/actor/d_a_alink.h"
 #include "d/d_com_inf_game.h"
 #include "d/d_kankyo.h"
@@ -44,6 +43,7 @@ enum CloneMoveType {
 
 struct LinkClone {
     bool active = false;
+    fpc_ProcID actor_id = fpcM_ERROR_PROCESS_ID_e;
     int hp = CLONE_MAX_HP;
     cXyz pos;
     s16 angle_y = 0;
@@ -76,6 +76,11 @@ static int get_active_clone_count() {
 
 static void clear_all_clones() {
     for (int i = 0; i < MAX_CLONES; ++i) {
+        if (g_clones[i].actor_id != fpcM_ERROR_PROCESS_ID_e) {
+            fopAc_ac_c* ac = fopAcM_SearchByID(g_clones[i].actor_id);
+            if (ac) fopAcM_delete(ac);
+            g_clones[i].actor_id = fpcM_ERROR_PROCESS_ID_e;
+        }
         g_clones[i].active = false;
         g_clones[i].hp = 0;
     }
@@ -151,6 +156,10 @@ static void spawn_single_clone(daAlink_c* link) {
     clone.pos.z = link->current.pos.z + (side_sign * side_dist * cM_scos(side_angle)) + (back_dist * cM_scos(link->shape_angle.y));
     clone.angle_y = link->shape_angle.y;
 
+    // Cria o ator real residente no motor (fpcNm_OBJ_KAGE_e = 0x11A) com sombra própria no chão
+    csXyz rot(0, clone.angle_y, 0);
+    clone.actor_id = fopAcM_create(fpcNm_OBJ_KAGE_e, 0, &clone.pos, fopAcM_GetRoomNo(link), &rot, nullptr, -1);
+
     link->seStartSystem(Z2SE_SY_CURSOR_OK);
 }
 
@@ -180,21 +189,13 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
 
     return nullptr;
 }
-static void render_model_copy_now(J3DModel* mdl, MtxP mtx, dKy_tevstr_c* tev) {
-    if (!mdl) return;
-    mdl->setBaseTRMtx(mtx);
-    mdl->calc();
-    g_env_light.setLightTevColorType_MAJI(mdl, tev);
-    mdl->entry();
-}
-
-static void on_link_draw_post(ModContext*, void*, void*, void*) {
+static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link || get_active_clone_count() == 0) {
-        return;
+        return HOOK_CONTINUE;
     }
 
-    // Salva as matrizes originais do jogador para restaurar perfeitamente no final
+    // Salva as matrizes originais do jogador ANTES do daAlink_c::draw rodar
     Mtx orig_sword_mtx, orig_sheath_mtx, orig_shield_mtx;
     if (link->mSwordModel)  MTXCopy(link->mSwordModel->getBaseTRMtx(), orig_sword_mtx);
     if (link->mSheathModel) MTXCopy(link->mSheathModel->getBaseTRMtx(), orig_sheath_mtx);
@@ -208,8 +209,6 @@ static void on_link_draw_post(ModContext*, void*, void*, void*) {
         if (is_hurt_flash && (clone.hurt_cooldown % 2 == 0)) {
             continue;
         }
-
-        g_env_light.settingTevStruct(0, &clone.pos, &clone.tev_str);
 
         s16 render_angle = clone.angle_y;
         s16 wobble_z = 0;
@@ -268,13 +267,15 @@ static void on_link_draw_post(ModContext*, void*, void*, void*) {
             } else {
                 mDoMtx_stack_c::transM(-28.0f, 75.0f, 35.0f);
             }
-            render_model_copy_now(link->mSwordModel, mDoMtx_stack_c::get(), &clone.tev_str);
+            link->mSwordModel->setBaseTRMtx(mDoMtx_stack_c::get());
+            mDoExt_modelUpdateDL(link->mSwordModel);
         }
 
         if (link->mSheathModel) {
             mDoMtx_stack_c::copy(clone_root_mtx);
             mDoMtx_stack_c::transM(0.0f, 95.0f, -18.0f);
-            render_model_copy_now(link->mSheathModel, mDoMtx_stack_c::get(), &clone.tev_str);
+            link->mSheathModel->setBaseTRMtx(mDoMtx_stack_c::get());
+            mDoExt_modelUpdateDL(link->mSheathModel);
         }
 
         if (link->mShieldModel) {
@@ -287,14 +288,17 @@ static void on_link_draw_post(ModContext*, void*, void*, void*) {
             } else {
                 mDoMtx_stack_c::transM(28.0f, 80.0f, 25.0f);
             }
-            render_model_copy_now(link->mShieldModel, mDoMtx_stack_c::get(), &clone.tev_str);
+            link->mShieldModel->setBaseTRMtx(mDoMtx_stack_c::get());
+            mDoExt_modelUpdateDL(link->mShieldModel);
         }
     }
 
-    // Restaura as matrizes originais do jogador para que o seu Link nunca suma!
-    if (link->mSwordModel)  { link->mSwordModel->setBaseTRMtx(orig_sword_mtx);   link->mSwordModel->calc(); }
-    if (link->mSheathModel) { link->mSheathModel->setBaseTRMtx(orig_sheath_mtx); link->mSheathModel->calc(); }
-    if (link->mShieldModel) { link->mShieldModel->setBaseTRMtx(orig_shield_mtx); link->mShieldModel->calc(); }
+    // Restaura antes do daAlink_c::draw desenhar o jogador
+    if (link->mSwordModel)  link->mSwordModel->setBaseTRMtx(orig_sword_mtx);
+    if (link->mSheathModel) link->mSheathModel->setBaseTRMtx(orig_sheath_mtx);
+    if (link->mShieldModel) link->mShieldModel->setBaseTRMtx(orig_shield_mtx);
+
+    return HOOK_CONTINUE;
 }
 
 static void on_link_execute_post(ModContext*, void*, void*, void*) {
@@ -331,10 +335,14 @@ static void on_link_execute_post(ModContext*, void*, void*, void*) {
 
 extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
-    clear_all_clones();
+    for (int i = 0; i < MAX_CLONES; ++i) {
+        g_clones[i].active = false;
+        g_clones[i].actor_id = fpcM_ERROR_PROCESS_ID_e;
+        g_clones[i].hp = 0;
+    }
 
-    if (mods::hook::add_post<LinkDraw>(on_link_draw_post) != MOD_OK) {
-        mods::log::error("Falha ao registrar hook post em daAlink_c::draw");
+    if (mods::hook::add_pre<LinkDraw>(on_link_draw_pre) != MOD_OK) {
+        mods::log::error("Falha ao registrar hook pre em daAlink_c::draw");
         return MOD_ERROR;
     }
 
@@ -383,6 +391,11 @@ MOD_EXPORT ModResult mod_update(ModError*) {
     for (int i = 0; i < MAX_CLONES; ++i) {
         LinkClone& clone = g_clones[i];
         if (!clone.active || clone.hp <= 0) {
+            if (clone.actor_id != fpcM_ERROR_PROCESS_ID_e) {
+                fopAc_ac_c* ac = fopAcM_SearchByID(clone.actor_id);
+                if (ac) fopAcM_delete(ac);
+                clone.actor_id = fpcM_ERROR_PROCESS_ID_e;
+            }
             clone.active = false;
             continue;
         }
@@ -427,8 +440,7 @@ MOD_EXPORT ModResult mod_update(ModError*) {
 
             if (dist > CLONE_ATTACK_RANGE) {
                 clone.is_guarding = false;
-                clone.is_moving = true;
-
+clone.is_moving = true;
 if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
 clone.roll_timer = CLONE_ROLL_DURATION;
 clone.roll_cooldown = 28;
@@ -508,6 +520,16 @@ clone.roll_cooldown = 28;
 float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
 clone.pos.x += (dx / dist) * current_speed;
 clone.pos.z += (dz / dist) * current_speed;
+}
+}
+// Sincroniza a posição e rotação do ator real fpcNm_OBJ_KAGE_e com o clone
+if (clone.actor_id != fpcM_ERROR_PROCESS_ID_e) {
+fopAc_ac_c* ac = fopAcM_SearchByID(clone.actor_id);
+if (ac) {
+ac->current.pos = clone.pos;
+ac->home.pos = clone.pos;
+ac->shape_angle.y = clone.angle_y;
+ac->current.angle.y = clone.angle_y;
 }
 }
 }
