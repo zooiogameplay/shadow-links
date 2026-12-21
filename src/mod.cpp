@@ -18,6 +18,7 @@
 #include <cstring>
 #include <fstream>
 #include <malloc.h>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -76,7 +77,7 @@ static bool g_models_checked = false;
 DEFINE_HOOK(&daAlink_c::draw, LinkDraw);
 DEFINE_HOOK(&daAlink_c::execute, LinkExecute);
 
-static J3DModel* load_bmd_from_appdata(const char* filename, u32 model_flags) {
+static J3DModel* load_bmd_from_appdata(const char* filename) {
     std::vector<std::string> paths;
 
     const char* appdata = std::getenv("APPDATA");
@@ -118,7 +119,8 @@ static J3DModel* load_bmd_from_appdata(const char* filename, u32 model_flags) {
         }
 
         if (model_data) {
-            J3DModel* mdl = mDoExt_J3DModel__create(model_data, 0x80000, model_flags);
+            // Aloca J3DModel na heap padrão do Windows (std::nothrow) — nunca estoura a SolidHeap do GameCube!
+            J3DModel* mdl = new (std::nothrow) J3DModel(model_data, 0, 1);
             if (mdl) {
                 mods::log::info("Modelo Dark Link carregado com sucesso de: {}", p.c_str());
                 return mdl;
@@ -127,7 +129,6 @@ static J3DModel* load_bmd_from_appdata(const char* filename, u32 model_flags) {
         _aligned_free(buf);
     }
 
-    mods::log::warn("Nao encontrou {} na pasta AppData\\TwilitRealm\\Dusklight\\mods\\dark_link\\", filename);
     return nullptr;
 }
 
@@ -135,10 +136,10 @@ static void ensure_dark_models_appdata() {
     if (g_models_checked) return;
     g_models_checked = true;
 
-    g_dark_body_model = load_bmd_from_appdata("dark_body.bmd", 0x11000284);
-    g_dark_head_model = load_bmd_from_appdata("dark_head.bmd", 0x11000084);
-    g_dark_face_model = load_bmd_from_appdata("dark_face.bmd", 0x11000284);
-    g_dark_hand_model = load_bmd_from_appdata("dark_hand.bmd", 0x11000084);
+    g_dark_body_model = load_bmd_from_appdata("dark_body.bmd");
+    g_dark_head_model = load_bmd_from_appdata("dark_head.bmd");
+    g_dark_face_model = load_bmd_from_appdata("dark_face.bmd");
+    g_dark_hand_model = load_bmd_from_appdata("dark_hand.bmd");
 }
 
 static int get_active_clone_count() {
@@ -263,7 +264,7 @@ static void draw_dark_part_appdata(J3DModel* part, J3DModel* ref_link, MtxP mtx,
     part->setBaseTRMtx(mtx);
     part->calc();
 
-    if (ref_link) {
+    if (ref_link && part->getModelData() && ref_link->getModelData()) {
         u16 src_j = ref_link->getModelData()->getJointNum();
         u16 dst_j = part->getModelData()->getJointNum();
         u16 cnt = (src_j < dst_j) ? src_j : dst_j;
@@ -391,7 +392,6 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
     return HOOK_CONTINUE;
 }
 
-// Hook POST em daAlink_c::execute: dispara o colisor de espada DEPOIS do jogador, garantindo dano mesmo quando você mira, defende ou leva golpe!
 static void on_link_execute_post(ModContext*, void*, void*, void*) {
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link || get_active_clone_count() == 0) return;
@@ -514,8 +514,8 @@ MOD_EXPORT ModResult mod_update(ModError*) {
                 }
             }
 
-if (dist > CLONE_ATTACK_RANGE) {
-clone.is_guarding = false;
+            if (dist > CLONE_ATTACK_RANGE) {
+                clone.is_guarding = false;
 clone.is_moving = true;
 if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
 clone.roll_timer = CLONE_ROLL_DURATION;
@@ -552,8 +552,6 @@ link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
 if (clone.attack_timer == CLONE_ATTACK_COOLDOWN - 5 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
 fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
 if (enemy->health > 0 && !enemy->checkDeadFlg()) {
-float nx = (dist > 1.0f) ? (dx / dist) : cM_ssin(clone.angle_y);
-float nz = (dist > 1.0f) ? (dz / dist) : cM_scos(clone.angle_y);
 if (clone.current_move == MOVE_SHIELD_BASH) {
 enemy->onDownFlg();
 enemy->speedF = -24.0f;
