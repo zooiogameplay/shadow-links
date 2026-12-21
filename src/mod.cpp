@@ -279,5 +279,62 @@ MOD_EXPORT ModResult mod_update(ModError*) {
 
                 // Simula troca de golpes quando o alvo está colado no clone
                 if (dist < 85.0f && clone.hurt_cooldown == 0) {
+                    if (clone.is_guarding && dComIfGs_getSelectEquipShield() != dItemNo_NONE_e) {
+                        // Bloqueia com o escudo sem perder corações
+                        link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
+                        clone.hurt_cooldown = 30;
+                    } else {
+                        // Recebe 1 coração de dano (4 HP) nos seus 16 corações
+                        clone.hp -= 4;
+                        clone.hurt_cooldown = 40;
+                    }
+                }
+
+                if (clone.attack_timer == 0 && !clone.is_guarding) {
+                    clone.current_move = choose_clone_technique(unlocked_skills);
+
+                    int damage = base_sword_power;
+                    if (clone.current_move == MOVE_MORTAL_DRAW || clone.current_move == MOVE_GREAT_SPIN) {
+                        damage *= 2;
+                    } else if (clone.current_move == MOVE_HELM_SPLITTER) {
+                        damage += 1;
+                    }
+
+                    if (fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
+                        fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
+                        enemy->health = std::max(0, enemy->health - damage);
+                    }
+
+                    link->seStartSystem(Z2SE_SWORD_SWING_S);
+                    clone.attack_timer = CLONE_ATTACK_COOLDOWN;
+                }
+            }
+        } else {
+            // Sem inimigos: acompanha o Link em formação
+            clone.is_guarding = false;
+            float follow_dist = 110.0f + 40.0f * (float)i;
+            float dx = link->current.pos.x - clone.pos.x;
+            float dz = link->current.pos.z - clone.pos.z;
+            float dist = std::sqrt(dx * dx + dz * dz);
+
+            clone.angle_y = cM_atan2s(dx, dz);
+            if (dist > follow_dist) {
+                clone.pos.x += (dx / dist) * CLONE_MOVE_SPEED;
+                clone.pos.z += (dz / dist) * CLONE_MOVE_SPEED;
+                clone.pos.y = link->current.pos.y;
+            }
+        }
+
+        ++i;
+    }
+
+    return MOD_OK;
+}
+
+MOD_EXPORT ModResult mod_shutdown(ModError*) {
+    g_clones.clear();
+    return MOD_OK;
+}
+}
 
 
