@@ -179,18 +179,17 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
 
     return nullptr;
 }
-
 static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link || get_active_clone_count() == 0) {
         return HOOK_CONTINUE;
     }
 
-    // Salva as matrizes originais do jogador para restaurar antes do daAlink_c::draw
-    Mtx orig_sword_mtx, orig_sheath_mtx, orig_shield_mtx;
-    if (link->mSwordModel)  MTXCopy(link->mSwordModel->getBaseTRMtx(), orig_sword_mtx);
-    if (link->mSheathModel) MTXCopy(link->mSheathModel->getBaseTRMtx(), orig_sheath_mtx);
-    if (link->mShieldModel) MTXCopy(link->mShieldModel->getBaseTRMtx(), orig_shield_mtx);
+    Mtx orig_sword_mtx, orig_sheath_mtx, orig_shield_mtx, orig_kantera_mtx;
+    if (link->mSwordModel)   MTXCopy(link->mSwordModel->getBaseTRMtx(), orig_sword_mtx);
+    if (link->mSheathModel)  MTXCopy(link->mSheathModel->getBaseTRMtx(), orig_sheath_mtx);
+    if (link->mShieldModel)  MTXCopy(link->mShieldModel->getBaseTRMtx(), orig_shield_mtx);
+    if (link->mKanteraModel) MTXCopy(link->mKanteraModel->getBaseTRMtx(), orig_kantera_mtx);
 
     int active_draw_idx = 0;
     for (int i = 0; i < MAX_CLONES; ++i) {
@@ -199,10 +198,10 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
 
         int order = active_draw_idx++;
 
-        // Desenha sombra real no chão para TODOS os 7 clones simultaneamente!
+        // Desenha sombra circular no chão para TODOS os 7 clones simultaneamente usando link->mLinkAcch.m_gnd
         cXyz shadow_pos = clone.pos;
         shadow_pos.y += 2.0f;
-        dComIfGd_setSimpleShadow(&shadow_pos, clone.pos.y, 55.0f, link->mAcch.m_gnd, 0, 1.0f, dDlst_shadowControl_c::getSimpleTex());
+        dComIfGd_setSimpleShadow(&shadow_pos, clone.pos.y, 55.0f, link->mLinkAcch.m_gnd, 0, 1.0f);
 
         bool is_hurt_flash = (clone.hurt_cooldown > 18);
         if (is_hurt_flash && (clone.hurt_cooldown % 2 == 0)) {
@@ -256,8 +255,6 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
         Mtx clone_root_mtx;
         MTXCopy(mDoMtx_stack_c::get(), clone_root_mtx);
 
-        // Como cada J3DModel do daAlink_c guarda 1 matriz por frame, distribuímos os modelos distintos pelos clones
-        // para que todos tenham peças 3D visíveis sem um apagar o outro!
         if (order == 0) {
             if (link->mSwordModel) {
                 mDoMtx_stack_c::copy(clone_root_mtx);
@@ -272,47 +269,34 @@ static HookAction on_link_draw_pre(ModContext*, void*, void*, void*) {
                 link->mSwordModel->setBaseTRMtx(mDoMtx_stack_c::get());
                 mDoExt_modelUpdateDL(link->mSwordModel);
             }
+        } else if (order == 1) {
+            if (link->mShieldModel) {
+                mDoMtx_stack_c::copy(clone_root_mtx);
+                mDoMtx_stack_c::transM(0.0f, 85.0f, 44.0f);
+                link->mShieldModel->setBaseTRMtx(mDoMtx_stack_c::get());
+                mDoExt_modelUpdateDL(link->mShieldModel);
+            }
+        } else if (order == 2) {
             if (link->mSheathModel) {
                 mDoMtx_stack_c::copy(clone_root_mtx);
                 mDoMtx_stack_c::transM(0.0f, 95.0f, -18.0f);
                 link->mSheathModel->setBaseTRMtx(mDoMtx_stack_c::get());
                 mDoExt_modelUpdateDL(link->mSheathModel);
             }
-            if (link->mShieldModel) {
-                mDoMtx_stack_c::copy(clone_root_mtx);
-                if (is_slashing && clone.current_move == MOVE_SHIELD_BASH) {
-                    mDoMtx_stack_c::transM(0.0f, 85.0f, 65.0f);
-                    mDoMtx_stack_c::XrotM(-0x1800);
-                } else if (clone.is_guarding) {
-                    mDoMtx_stack_c::transM(0.0f, 85.0f, 44.0f);
-                } else {
-                    mDoMtx_stack_c::transM(28.0f, 80.0f, 25.0f);
-                }
-                link->mShieldModel->setBaseTRMtx(mDoMtx_stack_c::get());
-                mDoExt_modelUpdateDL(link->mShieldModel);
-            }
-        } else {
-            // Para os clones 2 a 7, usa modelos auxiliares do Link que não são usados quando está de espada
-            J3DModel* aux_mdl = nullptr;
-            if (order == 1 && link->mpBoomerangModel) aux_mdl = link->mpBoomerangModel;
-            else if (order == 2 && link->mpBowModel) aux_mdl = link->mpBowModel;
-            else if (order == 3 && link->mpIronBootsModel) aux_mdl = link->mpIronBootsModel;
-            else if (order == 4 && link->mpHookshotModel) aux_mdl = link->mpHookshotModel;
-            else if (order == 5 && link->mpSlingshotModel) aux_mdl = link->mpSlingshotModel;
-            else if (order == 6 && link->mpKanteraModel) aux_mdl = link->mpKanteraModel;
-
-            if (aux_mdl) {
+        } else if (order == 3) {
+            if (link->mKanteraModel) {
                 mDoMtx_stack_c::copy(clone_root_mtx);
                 mDoMtx_stack_c::transM(0.0f, 85.0f, 35.0f);
-                aux_mdl->setBaseTRMtx(mDoMtx_stack_c::get());
-                mDoExt_modelUpdateDL(aux_mdl);
+                link->mKanteraModel->setBaseTRMtx(mDoMtx_stack_c::get());
+                mDoExt_modelUpdateDL(link->mKanteraModel);
             }
         }
     }
 
-    if (link->mSwordModel)  link->mSwordModel->setBaseTRMtx(orig_sword_mtx);
-    if (link->mSheathModel) link->mSheathModel->setBaseTRMtx(orig_sheath_mtx);
-    if (link->mShieldModel) link->mShieldModel->setBaseTRMtx(orig_shield_mtx);
+    if (link->mSwordModel)   link->mSwordModel->setBaseTRMtx(orig_sword_mtx);
+    if (link->mSheathModel)  link->mSheathModel->setBaseTRMtx(orig_sheath_mtx);
+    if (link->mShieldModel)  link->mShieldModel->setBaseTRMtx(orig_shield_mtx);
+    if (link->mKanteraModel) link->mKanteraModel->setBaseTRMtx(orig_kantera_mtx);
 
     return HOOK_CONTINUE;
 }
@@ -413,27 +397,33 @@ MOD_EXPORT ModResult mod_update(ModError*) {
         if (clone.roll_timer > 0)    clone.roll_timer--;
         if (clone.roll_cooldown > 0) clone.roll_cooldown--;
         if (clone.hurt_cooldown > 0) clone.hurt_cooldown--;
-if (clone.guard_timer > 0) {
-clone.guard_timer--;
-if (clone.guard_timer == 0) clone.is_guarding = false;
-}
-clone.is_moving = false;
-clone.pos.y = link->current.pos.y;
-if (clone.stunned_timer > 0) {
-clone.stunned_timer--;
-continue;
-}
-if (!targets.empty()) {
-fopAc_ac_c* target = targets[current_clone_order % targets.size()];
-float dx = target->current.pos.x - clone.pos.x;
-float dz = target->current.pos.z - clone.pos.z;
-float dist = std::sqrt(dx * dx + dz * dz);
-clone.angle_y = cM_atan2s(dx, dz);
-if (fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
-fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
-float dist_to_link = fopAcM_searchActorDistanceXZ(link, target);
-if (dist < dist_to_link) {
-enemy->attention_info.position = clone.pos;
+        if (clone.guard_timer > 0) {
+            clone.guard_timer--;
+            if (clone.guard_timer == 0) clone.is_guarding = false;
+        }
+
+        clone.is_moving = false;
+        clone.pos.y = link->current.pos.y;
+
+        if (clone.stunned_timer > 0) {
+            clone.stunned_timer--;
+            continue;
+        }
+
+        if (!targets.empty()) {
+            fopAc_ac_c* target = targets[current_clone_order % targets.size()];
+
+            float dx = target->current.pos.x - clone.pos.x;
+            float dz = target->current.pos.z - clone.pos.z;
+            float dist = std::sqrt(dx * dx + dz * dz);
+
+            clone.angle_y = cM_atan2s(dx, dz);
+
+            if (fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
+                fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
+                float dist_to_link = fopAcM_searchActorDistanceXZ(link, target);
+                if (dist < dist_to_link) {
+                    enemy->attention_info.position = clone.pos;
 enemy->shape_angle.y = cM_atan2s(-dx, -dz);
 enemy->current.angle.y = enemy->shape_angle.y;
 }
