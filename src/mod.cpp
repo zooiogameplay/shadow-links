@@ -381,7 +381,7 @@ MOD_EXPORT ModResult mod_update(ModError*) {
     fopAcM_Search(collect_targets_cb, &targets);
 
     // Garante que o inimigo em que você está mirando (Z-Target) nunca suma da lista de combate do clone!
-    fopAc_ac_c* locked_actor = link->getTargetedActor();
+       fopAc_ac_c* locked_actor = dComIfGp_getAttention()->LockonTarget(0);
     if (locked_actor && locked_actor != link && fopAcM_GetGroup(locked_actor) == fopAc_ENEMY_e) {
         fopEn_enemy_c* locked_enemy = static_cast<fopEn_enemy_c*>(locked_actor);
         if (!locked_enemy->checkDeadFlg() && std::find(targets.begin(), targets.end(), locked_actor) == targets.end()) {
