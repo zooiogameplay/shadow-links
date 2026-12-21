@@ -358,7 +358,7 @@ static void trigger_clone_sword_hitbox(daAlink_c* link, const LinkClone& clone, 
     end_pos.z += 165.0f * cM_scos(clone.angle_y);
 
     // Ativa hitbox física real do jogo com o mesmo dano e tipo da espada do Link
-    link->mAtCps[0].OnAtSet();
+    
     link->mAtCps[0].SetAtAtp(exact_damage);
     link->mAtCps[0].SetAtType(daAlink_c::getSwordAtType());
     link->mAtCps[0].SetAtSpl(dCcG_At_Spl_UNK_0);
