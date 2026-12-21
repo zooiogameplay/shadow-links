@@ -2,6 +2,7 @@
 #include "mods/svc/hook.hpp"
 #include "mods/svc/log.hpp"
 
+#include "JSystem/J3DGraphBase/J3DSys.h"
 #include "d/actor/d_a_alink.h"
 #include "d/d_com_inf_game.h"
 #include "d/d_kankyo.h"
@@ -179,11 +180,25 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
 
     return nullptr;
 }
+static void render_model_copy_now(J3DModel* mdl, MtxP mtx, dKy_tevstr_c* tev) {
+    if (!mdl) return;
+    mdl->setBaseTRMtx(mtx);
+    mdl->calc();
+    g_env_light.setLightTevColorType_MAJI(mdl, tev);
+    mdl->entry();
+}
+
 static void on_link_draw_post(ModContext*, void*, void*, void*) {
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link || get_active_clone_count() == 0) {
         return;
     }
+
+    // Salva as matrizes originais do jogador para restaurar perfeitamente no final
+    Mtx orig_sword_mtx, orig_sheath_mtx, orig_shield_mtx;
+    if (link->mSwordModel)  MTXCopy(link->mSwordModel->getBaseTRMtx(), orig_sword_mtx);
+    if (link->mSheathModel) MTXCopy(link->mSheathModel->getBaseTRMtx(), orig_sheath_mtx);
+    if (link->mShieldModel) MTXCopy(link->mShieldModel->getBaseTRMtx(), orig_shield_mtx);
 
     for (int i = 0; i < MAX_CLONES; ++i) {
         LinkClone& clone = g_clones[i];
@@ -193,6 +208,8 @@ static void on_link_draw_post(ModContext*, void*, void*, void*) {
         if (is_hurt_flash && (clone.hurt_cooldown % 2 == 0)) {
             continue;
         }
+
+        g_env_light.settingTevStruct(0, &clone.pos, &clone.tev_str);
 
         s16 render_angle = clone.angle_y;
         s16 wobble_z = 0;
@@ -251,15 +268,13 @@ static void on_link_draw_post(ModContext*, void*, void*, void*) {
             } else {
                 mDoMtx_stack_c::transM(-28.0f, 75.0f, 35.0f);
             }
-            link->mSwordModel->setBaseTRMtx(mDoMtx_stack_c::get());
-            mDoExt_modelUpdateDL(link->mSwordModel);
+            render_model_copy_now(link->mSwordModel, mDoMtx_stack_c::get(), &clone.tev_str);
         }
 
         if (link->mSheathModel) {
             mDoMtx_stack_c::copy(clone_root_mtx);
             mDoMtx_stack_c::transM(0.0f, 95.0f, -18.0f);
-            link->mSheathModel->setBaseTRMtx(mDoMtx_stack_c::get());
-            mDoExt_modelUpdateDL(link->mSheathModel);
+            render_model_copy_now(link->mSheathModel, mDoMtx_stack_c::get(), &clone.tev_str);
         }
 
         if (link->mShieldModel) {
@@ -272,10 +287,14 @@ static void on_link_draw_post(ModContext*, void*, void*, void*) {
             } else {
                 mDoMtx_stack_c::transM(28.0f, 80.0f, 25.0f);
             }
-            link->mShieldModel->setBaseTRMtx(mDoMtx_stack_c::get());
-            mDoExt_modelUpdateDL(link->mShieldModel);
+            render_model_copy_now(link->mShieldModel, mDoMtx_stack_c::get(), &clone.tev_str);
         }
     }
+
+    // Restaura as matrizes originais do jogador para que o seu Link nunca suma!
+    if (link->mSwordModel)  { link->mSwordModel->setBaseTRMtx(orig_sword_mtx);   link->mSwordModel->calc(); }
+    if (link->mSheathModel) { link->mSheathModel->setBaseTRMtx(orig_sheath_mtx); link->mSheathModel->calc(); }
+    if (link->mShieldModel) { link->mShieldModel->setBaseTRMtx(orig_shield_mtx); link->mShieldModel->calc(); }
 }
 
 static void on_link_execute_post(ModContext*, void*, void*, void*) {
@@ -410,27 +429,24 @@ MOD_EXPORT ModResult mod_update(ModError*) {
                 clone.is_guarding = false;
                 clone.is_moving = true;
 
-                if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
-                    clone.roll_timer = CLONE_ROLL_DURATION;
-                    clone.roll_cooldown = 28;
-                    link->seStartSystem(Z2SE_AL_V_SOTOMO_ROLL);
-                }
-
-                float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
-                clone.pos.x += (dx / dist) * current_speed;
-                clone.pos.z += (dz / dist) * current_speed;
-            } else {
-                if (dist > CLONE_STOP_DIST) {
-                    clone.pos.x += (dx / dist) * (CLONE_RUN_SPEED * 0.45f);
-                    clone.pos.z += (dz / dist) * (CLONE_RUN_SPEED * 0.45f);
-                }
-
-                if (clone.attack_timer > 0 && !clone.is_guarding && (std::rand() % 100) < 20) {
-                    clone.is_guarding = true;
-                    clone.guard_timer = CLONE_GUARD_DURATION;
-                }
-
-                if (dist < 145.0f && clone.hurt_cooldown == 0 && clone.roll_timer == 0) {
+if (dist > CLONE_ROLL_DIST && clone.roll_timer == 0 && clone.roll_cooldown == 0) {
+clone.roll_timer = CLONE_ROLL_DURATION;
+clone.roll_cooldown = 28;
+link->seStartSystem(Z2SE_AL_V_SOTOMO_ROLL);
+}
+float current_speed = (clone.roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
+clone.pos.x += (dx / dist) * current_speed;
+clone.pos.z += (dz / dist) * current_speed;
+} else {
+if (dist > CLONE_STOP_DIST) {
+clone.pos.x += (dx / dist) * (CLONE_RUN_SPEED * 0.45f);
+clone.pos.z += (dz / dist) * (CLONE_RUN_SPEED * 0.45f);
+}
+if (clone.attack_timer > 0 && !clone.is_guarding && (std::rand() % 100) < 20) {
+clone.is_guarding = true;
+clone.guard_timer = CLONE_GUARD_DURATION;
+}
+if (dist < 145.0f && clone.hurt_cooldown == 0 && clone.roll_timer == 0) {
 float nx = (dist > 1.0f) ? (dx / dist) : cM_ssin(clone.angle_y);
 float nz = (dist > 1.0f) ? (dz / dist) : cM_scos(clone.angle_y);
 if (clone.is_guarding && dComIfGs_getSelectEquipShield() != dItemNo_NONE_e) {
