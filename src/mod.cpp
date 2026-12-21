@@ -310,7 +310,7 @@ return HOOK_CONTINUE;
 extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
 g_clones.reserve(MAX_CLONES);
-if (mods::hook::add_pre(on_link_draw_pre) != MOD_OK) {
+if (mods::hook::add_pre<LinkDraw>(on_link_draw_pre) != MOD_OK) {
 mods::log::error("Falha ao registrar hook em daAlink_c::draw");
 return MOD_ERROR;
 }
