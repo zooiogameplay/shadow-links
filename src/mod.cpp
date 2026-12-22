@@ -3,6 +3,7 @@
 #include "mods/svc/log.hpp"
 
 #include "d/actor/d_a_alink.h"
+#include "d/d_cc_d.h"
 #include "d/d_com_inf_game.h"
 #include "f_op/f_op_actor_mng.h"
 #include "m_Do/m_Do_controller_pad.h"
@@ -42,6 +43,9 @@ enum CloneMoveType {
 };
 
 struct DarkCloneActor : public fopAc_ac_c {
+    dCcD_Stts cc_stts;
+    dCcD_Sph at_sph;
+    dCcD_Sph tg_sph;
     int slot_index;
     int hp;
     int attack_timer;
@@ -61,6 +65,30 @@ static ActorHandle g_clone_actor_handle = 0;
 static ActorId g_clone_ids[MAX_CLONES] = {0};
 static daAlink_c* g_last_link_instance = nullptr;
 static bool g_summon_btn_was_pressed = false;
+
+static const dCcD_SrcSph s_at_sph_src = {
+    {
+        {0x0, {{AT_TYPE_NORMAL_SWORD, 0x2, 0x1F}, {0x0, 0x0}, 0x0}},
+        {dCcD_SE_SWORD, 0x0, 0x0, 0x0, 0x0},
+        {dCcD_SE_NONE, 0x0, 0x0, 0x0, 0x0},
+        {0x0},
+    },
+    {
+        {{0.0f, 0.0f, 0.0f}, 95.0f}
+    }
+};
+
+static const dCcD_SrcSph s_tg_sph_src = {
+    {
+        {0x0, {{0x0, 0x0, 0x0}, {0xD8FBFDFF, 0x3}, 0x75}},
+        {dCcD_SE_NONE, 0x0, 0x0, 0x0, 0x0},
+        {dCcD_SE_METAL, 0x0, 0x0, 0x0, 0x0},
+        {0x0},
+    },
+    {
+        {{0.0f, 0.0f, 0.0f}, 45.0f}
+    }
+};
 
 static void clear_all_active_clones() {
     for (int i = 0; i < MAX_CLONES; ++i) {
@@ -90,6 +118,12 @@ static int clone_actor_create(void* ptr) {
     self->is_guarding = false;
     self->is_moving = false;
     self->current_move = MOVE_BASIC_SLASH;
+
+    self->cc_stts.Init(100, 0xFF, self);
+    self->at_sph.Set(s_at_sph_src);
+    self->at_sph.SetStts(&self->cc_stts);
+    self->tg_sph.Set(s_tg_sph_src);
+    self->tg_sph.SetStts(&self->cc_stts);
 
     fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
     fopAcM_setCullSizeBox(self, -500.0f, -200.0f, -500.0f, 500.0f, 500.0f, 500.0f);
@@ -204,59 +238,61 @@ static void render_shadow_clone_body(DarkCloneActor* self) {
 
     csXyz ang(0, render_angle, 0);
 
-    // Aura sombria nos pés e tronco (partículas nativas do motor JPA)
-    cXyz feet_pos{base.x, base.y + 12.0f, base.z};
-    cXyz chest_pos{base.x, base.y + 88.0f, base.z};
+    // IDs globais do Common.arc que sempre existem em qualquer mapa do jogo
+    cXyz feet_pos{base.x, base.y + 15.0f, base.z};
+    cXyz waist_pos{base.x, base.y + 55.0f, base.z};
+    cXyz chest_pos{base.x, base.y + 95.0f, base.z};
     cXyz head_pos{base.x, base.y + 138.0f, base.z};
 
-    cXyz aura_scale(0.55f, 0.55f, 0.55f);
-    cXyz body_scale(0.45f, 0.65f, 0.45f);
-    cXyz head_scale(0.35f, 0.35f, 0.35f);
+    cXyz body_scale(0.65f, 0.65f, 0.65f);
+    cXyz head_scale(0.45f, 0.45f, 0.45f);
 
-    dComIfGp_particle_set(0x0026, &feet_pos, &ang, &aura_scale);
-    dComIfGp_particle_set(0x0026, &chest_pos, &ang, &body_scale);
-    dComIfGp_particle_set(0x0026, &head_pos, &ang, &head_scale);
+    // Fumaça escura densa formando a silhueta humanoide do clone
+    dComIfGp_particle_set(0x0104, &feet_pos, &ang, &body_scale);
+    dComIfGp_particle_set(0x0104, &waist_pos, &ang, &body_scale);
+    dComIfGp_particle_set(0x0104, &chest_pos, &ang, &body_scale);
+    dComIfGp_particle_set(0x0104, &head_pos, &ang, &head_scale);
 
-    // Olhos vermelhos brilhantes
+    // Olhos luminosos vermelhos/dourados (partícula global de brilho 0x001E)
     cXyz left_eye{
-        head_pos.x + fwd_x * 14.0f - right_x * 5.0f,
-        head_pos.y + 2.0f,
-        head_pos.z + fwd_z * 14.0f - right_z * 5.0f
+        head_pos.x + fwd_x * 16.0f - right_x * 5.0f,
+        head_pos.y + 4.0f,
+        head_pos.z + fwd_z * 16.0f - right_z * 5.0f
     };
     cXyz right_eye{
-        head_pos.x + fwd_x * 14.0f + right_x * 5.0f,
-        head_pos.y + 2.0f,
-        head_pos.z + fwd_z * 14.0f + right_z * 5.0f
+        head_pos.x + fwd_x * 16.0f + right_x * 5.0f,
+        head_pos.y + 4.0f,
+        head_pos.z + fwd_z * 16.0f + right_z * 5.0f
     };
-    cXyz eye_scale(0.22f, 0.22f, 0.22f);
-    dComIfGp_particle_set(0x0024, &left_eye, &ang, &eye_scale);
-    dComIfGp_particle_set(0x0024, &right_eye, &ang, &eye_scale);
+    cXyz eye_scale(0.32f, 0.32f, 0.32f);
+    dComIfGp_particle_set(0x001E, &left_eye, &ang, &eye_scale);
+    dComIfGp_particle_set(0x001E, &right_eye, &ang, &eye_scale);
 
-    // Lâmina da Master Sword sombria + rastro de corte ao atacar
+    // Lâmina da espada + rastro luminoso ao golpear
     float sword_angle_offset = is_slashing ? (-1.2f + slash_progress * 2.4f) : -0.35f;
     float sw_x = std::sin(sword_angle_offset) * right_x + std::cos(sword_angle_offset) * fwd_x;
     float sw_z = std::sin(sword_angle_offset) * right_z + std::cos(sword_angle_offset) * fwd_z;
 
     for (int s = 1; s <= 4; ++s) {
-        float dist_blade = 18.0f * (float)s;
+        float dist_blade = 20.0f * (float)s;
         cXyz blade_pt{
             base.x + right_x * 16.0f + sw_x * dist_blade,
             base.y + 92.0f + (is_slashing ? (15.0f - slash_progress * 30.0f) : 12.0f * (float)s),
             base.z + right_z * 16.0f + sw_z * dist_blade
         };
-        cXyz blade_scale(0.18f, 0.18f, 0.18f);
-        dComIfGp_particle_set(0x0024, &blade_pt, &ang, &blade_scale);
+        cXyz blade_scale(0.28f, 0.28f, 0.28f);
+        dComIfGp_particle_set(0x001E, &blade_pt, &ang, &blade_scale);
     }
 
-    // Escudo Hylian sombrio no braço oposto
-    float shield_push = self->is_guarding ? 24.0f : 12.0f;
-    cXyz shield_pos{
-        base.x - right_x * 18.0f + fwd_x * shield_push,
-        base.y + 94.0f,
-        base.z - right_z * 18.0f + fwd_z * shield_push
-    };
-    cXyz shield_scale(0.32f, 0.42f, 0.32f);
-    dComIfGp_particle_set(0x0025, &shield_pos, &ang, &shield_scale);
+    if (is_slashing) {
+        cXyz slash_fx{
+            base.x + fwd_x * 75.0f,
+            base.y + 95.0f,
+            base.z + fwd_z * 75.0f
+        };
+        cXyz slash_scale(0.85f, 0.85f, 0.85f);
+        dComIfGp_particle_set(0x0101, &slash_fx, &ang, &slash_scale);
+    }
 }
 
 static int clone_actor_execute(void* ptr) {
@@ -271,30 +307,26 @@ static int clone_actor_execute(void* ptr) {
     }
 
     self->anim_tick++;
-    if (self->attack_timer > 0) self->attack_timer--;
-    if (self->roll_timer > 0) self->roll_timer--;
-    if (self->roll_cooldown > 0) self->roll_cooldown--;
-    if (self->hurt_cooldown > 0) self->hurt_cooldown--;
-    if (self->guard_timer > 0) {
-        self->guard_timer--;
-        if (self->guard_timer == 0) self->is_guarding = false;
-    }
-
-    self->is_moving = false;
-    self->current.pos.y = link->current.pos.y;
-
-    if (self->stunned_timer > 0) {
-        self->stunned_timer--;
-        render_shadow_clone_body(self);
-        return 1;
-    }
-
-    std::vector<fopAc_ac_c*> targets;
-    fopAcM_Search(collect_targets_cb, &targets);
-
-    fopAc_ac_c* locked_actor = dComIfGp_getAttention()->LockonTarget(0);
-    if (locked_actor && locked_actor != link && fopAcM_GetGroup(locked_actor) == fopAc_ENEMY_e) {
-        fopEn_enemy_c* locked_enemy = static_cast<fopEn_enemy_c*>(locked_actor);
+if (self->attack_timer > 0) self->attack_timer--;
+if (self->roll_timer > 0) self->roll_timer--;
+if (self->roll_cooldown > 0) self->roll_cooldown--;
+if (self->hurt_cooldown > 0) self->hurt_cooldown--;
+if (self->guard_timer > 0) {
+self->guard_timer--;
+if (self->guard_timer == 0) self->is_guarding = false;
+}
+self->is_moving = false;
+self->current.pos.y = link->current.pos.y;
+if (self->stunned_timer > 0) {
+self->stunned_timer--;
+render_shadow_clone_body(self);
+return 1;
+}
+std::vector<fopAc_ac_c*> targets;
+fopAcM_Search(collect_targets_cb, &targets);
+fopAc_ac_c* locked_actor = dComIfGp_getAttention()->LockonTarget(0);
+if (locked_actor && locked_actor != link && fopAcM_GetGroup(locked_actor) == fopAc_ENEMY_e) {
+fopEn_enemy_c* locked_enemy = static_cast<fopEn_enemy_c*>(locked_actor);
 if (!locked_enemy->checkDeadFlg() && std::find(targets.begin(), targets.end(), locked_actor) == targets.end()) {
 targets.push_back(locked_actor);
 }
@@ -304,6 +336,7 @@ return fopAcM_searchActorDistanceXZ(link, a) < fopAcM_searchActorDistanceXZ(link
 });
 int unlocked_skills = get_unlocked_hidden_skills_count();
 int exact_player_damage = get_link_exact_sword_damage();
+bool is_slashing = (self->attack_timer > CLONE_ATTACK_COOLDOWN - 14);
 if (!targets.empty()) {
 fopAc_ac_c* target = targets[self->slot_index % targets.size()];
 float dx = target->current.pos.x - self->current.pos.x;
@@ -341,46 +374,6 @@ if (self->attack_timer > 0 && !self->is_guarding && (std::rand() % 100) < 20) {
 self->is_guarding = true;
 self->guard_timer = CLONE_GUARD_DURATION;
 }
-if (dist < 145.0f && self->hurt_cooldown == 0 && self->roll_timer == 0) {
-float nx = (dist > 1.0f) ? (dx / dist) : cM_ssin(self->shape_angle.y);
-float nz = (dist > 1.0f) ? (dz / dist) : cM_scos(self->shape_angle.y);
-if (self->is_guarding) {
-link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
-self->hurt_cooldown = 32;
-self->current.pos.x -= nx * 22.0f;
-self->current.pos.z -= nz * 22.0f;
-} else {
-self->hp -= 4;
-self->hurt_cooldown = 38;
-self->current.pos.x -= nx * 42.0f;
-self->current.pos.z -= nz * 42.0f;
-link->seStartSystem(Z2SE_AL_DAMAGE_NORMAL);
-if ((std::rand() % 100) < 25) {
-self->stunned_timer = CLONE_STUN_DURATION;
-self->is_guarding = false;
-link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
-}
-}
-}
-if (self->attack_timer == CLONE_ATTACK_COOLDOWN - 6 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
-fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
-if (!enemy->checkDeadFlg()) {
-if (self->current_move == MOVE_SHIELD_BASH) {
-enemy->onDownFlg();
-enemy->speedF = -24.0f;
-enemy->speed.y = 14.0f;
-link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
-} else {
-if (enemy->health > 0) {
-enemy->health = std::max(0, enemy->health - exact_player_damage);
-}
-enemy->speedF = -16.0f;
-enemy->speed.y = 10.0f;
-link->seStartSystem(Z2SE_HIT_SWORD);
-if (enemy->health == 0) enemy->onDownFlg();
-}
-}
-}
 if (self->attack_timer == 0 && !self->is_guarding && self->stunned_timer == 0) {
 self->current_move = choose_clone_technique(unlocked_skills);
 link->seStartSystem(Z2SE_AL_SWORD_SWING_S);
@@ -405,6 +398,24 @@ float current_speed = (self->roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEE
 self->current.pos.x += (dx / dist) * current_speed;
 self->current.pos.z += (dz / dist) * current_speed;
 }
+}
+// Registra a esfera de ataque física (dCcD_Sph) para os inimigos sofrerem dano real do motor
+cXyz body_center{self->current.pos.x, self->current.pos.y + 70.0f, self->current.pos.z};
+self->tg_sph.SetC(body_center);
+dComIfG_Ccsp()->Set(&self->tg_sph);
+if (is_slashing) {
+cXyz sword_hit_pos{
+self->current.pos.x + cM_ssin(self->shape_angle.y) * 95.0f,
+self->current.pos.y + 75.0f,
+self->current.pos.z + cM_scos(self->shape_angle.y) * 95.0f
+};
+self->at_sph.SetAtAtp(exact_player_damage);
+self->at_sph.SetAtType(self->current_move == MOVE_SHIELD_BASH ? AT_TYPE_SHIELD_ATTACK : AT_TYPE_NORMAL_SWORD);
+self->at_sph.SetC(sword_hit_pos);
+self->at_sph.OnAtSetBit();
+dComIfG_Ccsp()->Set(&self->at_sph);
+} else {
+self->at_sph.OffAtSetBit();
 }
 self->home.pos = self->current.pos;
 self->eyePos = self->current.pos;
