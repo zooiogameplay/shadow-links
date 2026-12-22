@@ -246,7 +246,6 @@ void DarkClonePacket::draw() {
     gx_draw_part(root_mtx, -19.0f, 98.0f, shield_fwd, 0, 0, 0, 4.8f, 18.0f, 4.8f, r, g, b, a);
     gx_draw_part(root_mtx, -22.0f, 96.0f, shield_fwd + 8.0f, 0, 4500, 0, 14.0f, 19.0f, 2.5f, 26, 32, 54, 255);
 
-    // Restaura o estado GX do motor J3D para que o Link e os demais modelos continuem visíveis!
     j3dSys.reinitGX();
     GXSetNumIndStages(0);
 }
@@ -275,8 +274,9 @@ static int clone_actor_create(void* ptr) {
     self->at_sph.Set(s_at_sph_src);
     self->at_sph.SetStts(&self->cc_stts);
     self->tg_sph.Set(s_tg_sph_src);
-self->tg_sph.SetStts(&self->cc_stts);
-fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
+    self->tg_sph.SetStts(&self->cc_stts);
+
+    fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
 fopAcM_setCullSizeBox(self, -500.0f, -200.0f, -500.0f, 500.0f, 500.0f, 500.0f);
 fopAcM_setCullSizeFar(self, 10000.0f);
 return cPhs_COMPLEATE_e;
@@ -485,7 +485,9 @@ return 1;
 }
 static int clone_actor_draw(void* ptr) {
 auto* self = static_cast<DarkCloneActor*>(ptr);
-j3dSys.getDrawBuffer(0)->entryImm(&self->render_packet, 0);
+// Usa o DrawBuffer 1 (lista translúcida/efeitos) com prioridade 0x7F (último item do frame),
+// garantindo que o Link e todos os personagens 3D sejam desenhados ANTES dos clones
+j3dSys.getDrawBuffer(1)->entryImm(&self->render_packet, 0x7F);
 return 1;
 }
 static void spawn_real_clone_actor(daAlink_c* link) {
