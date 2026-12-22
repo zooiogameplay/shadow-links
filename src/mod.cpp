@@ -37,6 +37,9 @@ static constexpr int CLONE_ROLL_DURATION = 15;
 static constexpr int CLONE_GUARD_DURATION = 22;
 static constexpr int CLONE_STUN_DURATION = 40;
 
+static constexpr u16 JOINT_HEAD = 10;
+static constexpr u16 JOINT_HAND_LEFT = 16;
+
 enum CloneMoveType {
     MOVE_BASIC_SLASH = 0,
     MOVE_SHIELD_BASH,
@@ -46,12 +49,13 @@ enum CloneMoveType {
 };
 
 struct DarkCloneActor : public fopAc_ac_c {
-    request_of_phase_process_class res_phase;
+    request_of_phase_process_class hero_phase;
+    request_of_phase_process_class sword_phase;
     dCcD_Stts cc_stts;
     dCcD_Sph at_sph;
     dCcD_Sph tg_sph;
     J3DModel* body_model;
-    const char* loaded_arc_name;
+    J3DModel* sword_model;
     int slot_index;
     int hp;
     int attack_timer;
@@ -63,7 +67,8 @@ struct DarkCloneActor : public fopAc_ac_c {
     int anim_tick;
     bool is_guarding;
     bool is_moving;
-    bool res_loaded;
+    bool hero_loaded;
+    bool sword_loaded;
     CloneMoveType current_move;
 };
 
@@ -109,12 +114,10 @@ static void clear_all_active_clones() {
     }
 }
 
-// Procura automaticamente o primeiro J3DModelData (.bmd) válido dentro de um .arc carregado
 static J3DModelData* find_first_bmd_in_arc(const char* arc_name) {
     for (u16 idx = 0; idx < 32; ++idx) {
         void* res = dComIfG_getObjectRes(arc_name, idx);
         if (!res) continue;
-        // Assinatura de cabeçalho J3D ("J3D2bmd3" ou "J3D2bdl4")
         const char* magic = static_cast<const char*>(res);
         if (std::memcmp(magic, "J3D2bmd", 7) == 0 || std::memcmp(magic, "J3D2bdl", 7) == 0) {
             return static_cast<J3DModelData*>(res);
@@ -125,38 +128,48 @@ static J3DModelData* find_first_bmd_in_arc(const char* arc_name) {
 
 static int clone_actor_create_heap(fopAc_ac_c* actor_ptr) {
     auto* self = static_cast<DarkCloneActor*>(actor_ptr);
-    J3DModelData* model_data = find_first_bmd_in_arc(self->loaded_arc_name);
-    if (!model_data) {
-        mods::log::error("DkClone: Nenhum BMD encontrado em {}", self->loaded_arc_name);
+
+    J3DModelData* hero_data = find_first_bmd_in_arc("Al_Hero");
+    if (!hero_data) {
+        mods::log::error("DkClone: Nenhum BMD encontrado em Al_Hero");
         return 0;
     }
 
-    self->body_model = mDoExt_J3DModel__create(model_data, 0x80000, 0x11000084);
-    return (self->body_model != nullptr) ? 1 : 0;
+    self->body_model = mDoExt_J3DModel__create(hero_data, 0x80000, 0x11000084);
+    if (!self->body_model) return 0;
+
+    if (self->sword_loaded) {
+        J3DModelData* sword_data = find_first_bmd_in_arc("Al_SwM");
+        if (sword_data) {
+            self->sword_model = mDoExt_J3DModel__create(sword_data, 0x80000, 0x11000084);
+        }
+    }
+
+    return 1;
 }
 
 static int clone_actor_create(void* ptr) {
     auto* self = static_cast<DarkCloneActor*>(ptr);
     fopAcM_ct(self, DarkCloneActor);
 
-    // Tenta carregar DkLink.arc (se extraído de Al_Hero.arc); caso não exista, usa "Ash" (espadachim humana nativa)
-    int phase_state = dComIfG_resLoad(&self->res_phase, "DkLink");
-    if (phase_state == cPhs_COMPLEATE_e) {
-        self->loaded_arc_name = "DkLink";
-    } else if (phase_state == cPhs_ERROR_e) {
-        phase_state = dComIfG_resLoad(&self->res_phase, "Ash");
-        if (phase_state != cPhs_COMPLEATE_e) {
-            return phase_state;
-        }
-        self->loaded_arc_name = "Ash";
-    } else {
-        return phase_state;
+    // Carrega diretamente os arquivos originais do jogo ("Al_Hero" e "Al_SwM") sem precisar de pasta extra no mod
+    int hero_state = dComIfG_resLoad(&self->hero_phase, "Al_Hero");
+    if (hero_state != cPhs_COMPLEATE_e) {
+        return hero_state;
+    }
+    self->hero_loaded = true;
+
+    int sword_state = dComIfG_resLoad(&self->sword_phase, "Al_SwM");
+    if (sword_state == cPhs_COMPLEATE_e) {
+        self->sword_loaded = true;
+    } else if (sword_state != cPhs_ERROR_e) {
+        return sword_state;
     }
 
-    self->res_loaded = true;
     self->body_model = nullptr;
+    self->sword_model = nullptr;
 
-    if (!fopAcM_entrySolidHeap(self, clone_actor_create_heap, 0x40000)) {
+    if (!fopAcM_entrySolidHeap(self, clone_actor_create_heap, 0x60000)) {
         mods::log::error("DkClone: Falha ao alocar SolidHeap");
         return cPhs_ERROR_e;
     }
@@ -194,9 +207,13 @@ static int clone_actor_is_delete(void*) {
 
 static int clone_actor_delete(void* ptr) {
     auto* self = static_cast<DarkCloneActor*>(ptr);
-    if (self->res_loaded && self->loaded_arc_name) {
-        dComIfG_resDelete(&self->res_phase, self->loaded_arc_name);
-        self->res_loaded = false;
+    if (self->hero_loaded) {
+        dComIfG_resDelete(&self->hero_phase, "Al_Hero");
+        self->hero_loaded = false;
+    }
+    if (self->sword_loaded) {
+        dComIfG_resDelete(&self->sword_phase, "Al_SwM");
+        self->sword_loaded = false;
     }
     return 1;
 }
@@ -208,12 +225,11 @@ static int get_link_exact_sword_damage() {
     return 1;
 }
 
+// Somente D-Pad Esquerdo ativa os clones (analógico direito fica livre para a câmera)
 static bool is_summon_button_pressed() {
     u32 trig = mDoCPd_c::getTrig(0);
     u32 hold = mDoCPd_c::getHold(0);
-    bool dpad_left = ((trig | hold) & PAD_BUTTON_LEFT) != 0;
-    bool c_stick_left = mDoCPd_c::getSubStickX(0) < -0.65f;
-    return dpad_left || c_stick_left;
+    return ((trig | hold) & PAD_BUTTON_LEFT) != 0;
 }
 
 static int get_unlocked_hidden_skills_count() {
@@ -298,10 +314,10 @@ static void update_clone_pose(DarkCloneActor* self) {
         if (self->current_move == MOVE_GREAT_SPIN) {
             render_angle += (s16)(slash_progress * 65535.0f);
         } else if (self->current_move == MOVE_HELM_SPLITTER) {
-            y_offset = 55.0f * std::sin(slash_progress * 3.14159f);
-        } else {
-            render_angle += (s16)(std::sin(slash_progress * 3.14159f) * 14000.0f);
-            pitch_x = (s16)(std::sin(slash_progress * 3.14159f) * 2500.0f);
+y_offset = 55.0f * std::sin(slash_progress * 3.14159f);
+} else {
+render_angle += (s16)(std::sin(slash_progress * 3.14159f) * 14000.0f);
+pitch_x = (s16)(std::sin(slash_progress * 3.14159f) * 2500.0f);
 }
 } else if (self->is_moving) {
 pitch_x = 1800;
@@ -317,6 +333,12 @@ mDoMtx_stack_c::ZXYrotM(pitch_x, render_angle, wobble_z);
 mDoMtx_stack_c::scaleM(CLONE_SCALE, CLONE_SCALE, CLONE_SCALE);
 self->body_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->body_model->calc();
+if (self->sword_model) {
+u16 joint_count = self->body_model->getModelData()->getJointNum();
+u16 hand_joint = (JOINT_HAND_LEFT < joint_count) ? JOINT_HAND_LEFT : 0;
+self->sword_model->setBaseTRMtx(self->body_model->getAnmMtx(hand_joint));
+self->sword_model->calc();
+}
 }
 static int clone_actor_execute(void* ptr) {
 auto* self = static_cast<DarkCloneActor*>(ptr);
@@ -476,6 +498,10 @@ self->tevStr.TevColor.b = -80;
 dComIfGd_setList();
 g_env_light.setLightTevColorType_MAJI(self->body_model, &self->tevStr);
 mDoExt_modelUpdateDL(self->body_model);
+if (self->sword_model) {
+g_env_light.setLightTevColorType_MAJI(self->sword_model, &self->tevStr);
+mDoExt_modelUpdateDL(self->sword_model);
+}
 return 1;
 }
 static void spawn_real_clone_actor(daAlink_c* link) {
