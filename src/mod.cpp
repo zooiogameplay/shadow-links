@@ -2,6 +2,7 @@
 #include "mods/svc/actor.h"
 #include "mods/svc/log.hpp"
 
+#include "JSystem/J3DGraphBase/J3DDrawBuffer.h"
 #include "JSystem/J3DGraphBase/J3DPacket.h"
 #include "JSystem/J3DGraphBase/J3DSys.h"
 #include "d/actor/d_a_alink.h"
@@ -48,7 +49,6 @@ enum CloneMoveType {
 
 struct DarkCloneActor;
 
-// Packet J3D oficial: o motor executa draw() durante a renderização da cena 3D com a câmera ativa
 class DarkClonePacket : public J3DPacket {
 public:
     DarkCloneActor* owner = nullptr;
@@ -482,7 +482,6 @@ return 1;
 }
 static int clone_actor_draw(void* ptr) {
 auto* self = static_cast<DarkCloneActor*>(ptr);
-// Enfileira o DarkClonePacket na lista opaca oficial do J3D para desenhar junto com o cenário 3D
 j3dSys.getDrawBuffer(0)->entryImm(&self->render_packet, 0);
 return 1;
 }
