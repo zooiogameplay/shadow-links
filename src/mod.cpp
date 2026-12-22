@@ -570,13 +570,13 @@ start_pos.y += 65.0f;
 cXyz end_pos = start_pos;
 end_pos.x += 165.0f * nx;
 end_pos.z += 165.0f * nz;
-link->mAtCps.OnAtSPrmBit(1);
-link->mAtCps.SetAtAtp(exact_player_damage);
-link->mAtCps.SetAtType(daAlink_c::getSwordAtType());
-link->mAtCps.SetAtSpl(dCcG_At_Spl_UNK_0);
-link->mAtCps.SetR(75.0f);
-link->mAtCps.SetStartEnd(start_pos, end_pos);
-dComIfG_Ccsp()->Set(&link->mAtCps);
+link->mAtCps[ 0 ].OnAtSPrmBit(1);
+link->mAtCps[ 0 ].SetAtAtp(exact_player_damage);
+link->mAtCps[ 0 ].SetAtType(daAlink_c::getSwordAtType());
+link->mAtCps[ 0 ].SetAtSpl(dCcG_At_Spl_UNK_0);
+link->mAtCps[ 0 ].SetR(75.0f);
+link->mAtCps[ 0 ].SetStartEnd(start_pos, end_pos);
+dComIfG_Ccsp()->Set(&link->mAtCps[ 0 ]);
 break;
 }
 }
