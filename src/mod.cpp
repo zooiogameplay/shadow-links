@@ -5,7 +5,6 @@
 
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
 #include "d/actor/d_a_alink.h"
-#include "d/actor/d_a_e_dn.h"
 #include "d/d_com_inf_game.h"
 #include "d/d_kankyo.h"
 #include "f_op/f_op_actor_mng.h"
@@ -39,6 +38,13 @@ static constexpr int CLONE_ROLL_DURATION = 15;
 static constexpr int CLONE_GUARD_DURATION = 22;
 static constexpr int CLONE_STUN_DURATION = 40;
 
+// Índices padrão de juntas (bones) e recursos do Alink/DkLink.arc
+static constexpr u16 RES_INDEX_LINK_BMD = 0x0003;      // Modelo principal do Link
+static constexpr u16 RES_INDEX_MASTER_SWORD = 0x000E;  // Modelo da Master Sword
+static constexpr u16 RES_INDEX_HYLIAN_SHIELD = 0x0013; // Modelo do Hylian Shield
+static constexpr u16 JOINT_HAND_LEFT = 16;             // Mão esquerda (Espada)
+static constexpr u16 JOINT_HAND_RIGHT = 24;            // Mão direita (Escudo)
+
 enum CloneMoveType {
     MOVE_BASIC_SLASH = 0,
     MOVE_SHIELD_BASH,
@@ -48,6 +54,10 @@ enum CloneMoveType {
 };
 
 struct DarkCloneActor : public fopAc_ac_c {
+    request_of_phase_process_class res_phase;
+    mDoExt_McaMorfSO* model_morf;
+    J3DModel* sword_model;
+    J3DModel* shield_model;
     int slot_index;
     int hp;
     int attack_timer;
@@ -57,38 +67,88 @@ struct DarkCloneActor : public fopAc_ac_c {
     int hurt_cooldown;
     int stunned_timer;
     int anim_tick;
+    int current_bck_idx;
     bool is_guarding;
     bool is_moving;
+    bool res_loaded;
     CloneMoveType current_move;
-    ActorId visual_dn_id;
 };
 
 static ProfileName g_clone_profile = 0;
 static ActorHandle g_clone_actor_handle = 0;
-static ActorId g_clone_ids[ MAX_CLONES ] = {0};
+static ActorId g_clone_ids[MAX_CLONES] = {0};
 static daAlink_c* g_last_link_instance = nullptr;
-static bool g_c_left_was_pressed = false;
+static bool g_summon_btn_was_pressed = false;
 
 static void clear_all_active_clones() {
     for (int i = 0; i < MAX_CLONES; ++i) {
-        if (g_clone_ids[ i ] != 0) {
-            fopAc_ac_c* existing = fopAcM_SearchByID(g_clone_ids[ i ]);
+        if (g_clone_ids[i] != 0) {
+            fopAc_ac_c* existing = fopAcM_SearchByID(g_clone_ids[i]);
             if (existing) {
-                auto* clone = static_cast<DarkCloneActor*>(existing);
-                if (svc_actor && clone->visual_dn_id != 0) {
-                    svc_actor->delete_actor(mod_ctx, clone->visual_dn_id);
-                    clone->visual_dn_id = 0;
-                }
                 fopAcM_delete(existing);
             }
-            g_clone_ids[ i ] = 0;
+            g_clone_ids[i] = 0;
         }
     }
+}
+
+static void set_clone_animation(DarkCloneActor* self, int bck_index, u8 loop_mode, f32 morf, f32 speed) {
+    if (!self->model_morf || self->current_bck_idx == bck_index) return;
+    J3DAnmTransform* anm = static_cast<J3DAnmTransform*>(dComIfG_getObjectRes("DkLink", bck_index));
+    if (anm) {
+        self->model_morf->setAnm(anm, loop_mode, morf, speed, 0.0f, -1.0f);
+        self->current_bck_idx = bck_index;
+    }
+}
+
+static int clone_actor_create_heap(void* ptr) {
+    auto* self = static_cast<DarkCloneActor*>(ptr);
+
+    J3DModelData* body_data = static_cast<J3DModelData*>(dComIfG_getObjectRes("DkLink", RES_INDEX_LINK_BMD));
+    if (!body_data) {
+        mods::log::error("Falha ao ler modelo principal dentro de DkLink.arc");
+        return 0;
+    }
+
+    self->model_morf = new mDoExt_McaMorfSO(body_data, nullptr, nullptr, nullptr, 2, 1.0f, 0, -1, &self->sound, 0x80000, 0x11000284);
+    if (!self->model_morf || !self->model_morf->getModel()) {
+        return 0;
+    }
+
+    // Carrega Master Sword e Hylian Shield do mesmo pacote DkLink.arc
+    J3DModelData* sword_data = static_cast<J3DModelData*>(dComIfG_getObjectRes("DkLink", RES_INDEX_MASTER_SWORD));
+    if (sword_data) {
+        self->sword_model = mDoExt_J3DModel__create(sword_data, 0x80000, 0x11000084);
+    }
+
+    J3DModelData* shield_data = static_cast<J3DModelData*>(dComIfG_getObjectRes("DkLink", RES_INDEX_HYLIAN_SHIELD));
+    if (shield_data) {
+        self->shield_model = mDoExt_J3DModel__create(shield_data, 0x80000, 0x11000084);
+    }
+
+    return 1;
 }
 
 static int clone_actor_create(void* ptr) {
     auto* self = static_cast<DarkCloneActor*>(ptr);
     fopAcM_ct(self, DarkCloneActor);
+
+    // Carrega o arquivo DkLink.arc da pasta res/Object/
+    int phase_state = dComIfG_resLoad(&self->res_phase, "DkLink");
+    if (phase_state != cPhs_COMPLEATE_e) {
+        return phase_state;
+    }
+
+    self->res_loaded = true;
+    self->model_morf = nullptr;
+    self->sword_model = nullptr;
+    self->shield_model = nullptr;
+    self->current_bck_idx = -1;
+
+    // Aloca o SolidHeap necessário para os modelos J3D do clone
+    if (!fopAcM_entrySolidHeap(self, clone_actor_create_heap, 0x18000)) {
+        return cPhs_ERROR_e;
+    }
 
     self->slot_index = static_cast<int>(fopAcM_GetParam(self) & 0xFF);
     self->hp = CLONE_MAX_HP;
@@ -102,28 +162,11 @@ static int clone_actor_create(void* ptr) {
     self->is_guarding = false;
     self->is_moving = false;
     self->current_move = MOVE_BASIC_SLASH;
-    self->visual_dn_id = 0;
 
+    fopAcM_SetMtx(self, self->model_morf->getModel()->getBaseTRMtx());
     fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
     fopAcM_setCullSizeBox(self, -500.0f, -200.0f, -500.0f, 500.0f, 500.0f, 500.0f);
     fopAcM_setCullSizeFar(self, 10000.0f);
-
-    if (svc_actor) {
-        ActorSpawnParams dn_params{};
-        dn_params.parameters = 0xFFFFFF00;
-        dn_params.argument = 0;
-        dn_params.room_num = fopAcM_GetRoomNo(self);
-        dn_params.position.x = self->current.pos.x;
-        dn_params.position.y = self->current.pos.y;
-        dn_params.position.z = self->current.pos.z;
-        dn_params.angle.x = 0;
-        dn_params.angle.y = self->shape_angle.y;
-        dn_params.angle.z = 0;
-        dn_params.scale.x = 0.85f;
-        dn_params.scale.y = 0.85f;
-        dn_params.scale.z = 0.85f;
-        svc_actor->create_actor(mod_ctx, fpcNm_E_DN_e, &dn_params, &self->visual_dn_id);
-    }
 
     return cPhs_COMPLEATE_e;
 }
@@ -134,9 +177,9 @@ static int clone_actor_is_delete(void*) {
 
 static int clone_actor_delete(void* ptr) {
     auto* self = static_cast<DarkCloneActor*>(ptr);
-    if (svc_actor && self->visual_dn_id != 0) {
-        svc_actor->delete_actor(mod_ctx, self->visual_dn_id);
-        self->visual_dn_id = 0;
+    if (self->res_loaded) {
+        dComIfG_resDelete(&self->res_phase, "DkLink");
+        self->res_loaded = false;
     }
     return 1;
 }
@@ -148,10 +191,12 @@ static int get_link_exact_sword_damage() {
     return 1;
 }
 
-static bool is_c_left_pressed() {
+static bool is_summon_button_pressed() {
     u32 trig = mDoCPd_c::getTrig(0);
     u32 hold = mDoCPd_c::getHold(0);
-    return ((trig | hold) & PAD_BUTTON_LEFT) != 0;
+    bool dpad_down = ((trig | hold) & PAD_BUTTON_DOWN) != 0;
+    bool c_stick_down = mDoCPd_c::getSubStickY(0) < -0.65f;
+    return dpad_down || c_stick_down;
 }
 
 static int get_unlocked_hidden_skills_count() {
@@ -184,9 +229,7 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
     if (!local_link || actor == local_link) return nullptr;
 
     for (int i = 0; i < MAX_CLONES; ++i) {
-        if (g_clone_ids[ i ] == 0) continue;
-        auto* c = static_cast<DarkCloneActor*>(fopAcM_SearchByID(g_clone_ids[ i ]));
-        if (c && c->visual_dn_id != 0 && fopAcM_SearchByID(c->visual_dn_id) == actor) {
+        if (g_clone_ids[i] != 0 && fopAcM_SearchByID(g_clone_ids[i]) == actor) {
             return nullptr;
         }
     }
@@ -210,42 +253,22 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
 
     return nullptr;
 }
-static void sync_warrior_visual_body(DarkCloneActor* self) {
-    if (self->visual_dn_id == 0) return;
 
-    fopAc_ac_c* raw_vis = fopAcM_SearchByID(self->visual_dn_id);
-    if (!raw_vis) {
-        self->visual_dn_id = 0;
-        return;
-    }
+static void update_clone_matrices(DarkCloneActor* self) {
+    if (!self->model_morf) return;
 
-    auto* dn = reinterpret_cast<e_dn_class*>(raw_vis);
-
-    fopAcM_SetGroup(&dn->actor, fopAc_ACTOR_e);
-    dn->actor.attention_info.flags = 0;
-    dn->stts.Init(0, 0, &dn->actor);
-    for (int j = 0; j < 3; ++j) {
-        dn->cc_sph[ j ].OffAtSetBit();
-        dn->cc_sph[ j ].OffTgSetBit();
-        dn->cc_sph[ j ].OffCoSetBit();
-    }
-    dn->at_sph.OffAtSetBit();
-    dn->at_sph.OffTgSetBit();
-    dn->at_sph.OffCoSetBit();
-    dn->tate_sph.OffAtSetBit();
-    dn->tate_sph.OffTgSetBit();
-    dn->tate_sph.OffCoSetBit();
+    J3DModel* body = self->model_morf->getModel();
+    if (!body) return;
 
     s16 render_angle = self->shape_angle.y;
     s16 pitch_x = 0;
     s16 wobble_z = 0;
     float y_offset = 0.0f;
     float forward_lunge = 0.0f;
+
     bool is_hurt_flash = (self->hurt_cooldown > 18);
     bool is_slashing = (self->attack_timer > CLONE_ATTACK_COOLDOWN - 14);
     float slash_progress = is_slashing ? ((float)(CLONE_ATTACK_COOLDOWN - self->attack_timer) / 14.0f) : 0.0f;
-
-    dn->guard_flag = (self->is_guarding || (is_slashing && self->current_move == MOVE_SHIELD_BASH)) ? 1 : 0;
 
     if (is_hurt_flash) {
         float hurt_prog = (float)(38 - self->hurt_cooldown) / 20.0f;
@@ -269,188 +292,130 @@ static void sync_warrior_visual_body(DarkCloneActor* self) {
         }
     }
 
-    cXyz synced_pos;
-    synced_pos.x = self->current.pos.x + forward_lunge * cM_ssin(self->shape_angle.y);
-    synced_pos.y = self->current.pos.y + y_offset;
-    synced_pos.z = self->current.pos.z + forward_lunge * cM_scos(self->shape_angle.y);
-
-    dn->actor.current.pos = synced_pos;
-    dn->actor.home.pos = synced_pos;
-    dn->actor.old.pos = synced_pos;
-    dn->actor.eyePos = synced_pos;
-    dn->actor.shape_angle.x = pitch_x;
-    dn->actor.shape_angle.y = render_angle;
-    dn->actor.shape_angle.z = wobble_z;
-    dn->actor.current.angle.y = render_angle;
-    dn->actor.health = 9999;
-    dn->invulnerability_timer = 10;
-    dn->actor.scale.x = 0.85f;
-    dn->actor.scale.y = 0.85f;
-    dn->actor.scale.z = 0.85f;
-
-    // Cor preta de sombra + brilho vermelho nos olhos
-    dn->actor.tevStr.AmbCol.r = 8;
-    dn->actor.tevStr.AmbCol.g = 8;
-    dn->actor.tevStr.AmbCol.b = 12;
-    dn->actor.tevStr.TevColor.r = -95;
-    dn->actor.tevStr.TevColor.g = -95;
-    dn->actor.tevStr.TevColor.b = -85;
-
-    if (self->anim_tick % 2 == 0) {
-        float fwd_x = cM_ssin(render_angle);
-        float fwd_z = cM_scos(render_angle);
-        float right_x = cM_scos(render_angle);
-        float right_z = -cM_ssin(render_angle);
-
-        cXyz left_eye;
-        left_eye.x = synced_pos.x + fwd_x * 22.0f - right_x * 5.0f;
-        left_eye.y = synced_pos.y + 125.0f;
-        left_eye.z = synced_pos.z + fwd_z * 22.0f - right_z * 5.0f;
-
-        cXyz right_eye;
-        right_eye.x = synced_pos.x + fwd_x * 22.0f + right_x * 5.0f;
-        right_eye.y = synced_pos.y + 125.0f;
-        right_eye.z = synced_pos.z + fwd_z * 22.0f + right_z * 5.0f;
-
-        csXyz eye_ang(0, render_angle, 0);
-        cXyz eye_scale(0.18f, 0.18f, 0.18f);
-        dComIfGp_particle_set(0x0024, &left_eye, &eye_ang, &eye_scale);
-        dComIfGp_particle_set(0x0024, &right_eye, &eye_ang, &eye_scale);
-    }
-
-    fopAcM_OffStatus(&dn->actor, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
-    fopAcM_setCullSizeFar(&dn->actor, 10000.0f);
+    cXyz synced_pos{
+self->current.pos.x + forward_lunge * cM_ssin(self->shape_angle.y),
+self->current.pos.y + y_offset,
+self->current.pos.z + forward_lunge * cM_scos(self->shape_angle.y)
+};
+mDoMtx_stack_c::transS(synced_pos.x, synced_pos.y, synced_pos.z);
+mDoMtx_stack_c::ZXYrotM(pitch_x, render_angle, wobble_z);
+mDoMtx_stack_c::scaleM(CLONE_SCALE, CLONE_SCALE, CLONE_SCALE);
+body->setBaseTRMtx(mDoMtx_stack_c::get());
+self->model_morf->play(0, dComIfGp_getReverb(fopAcM_GetRoomNo(self)));
+self->model_morf->modelCalc();
+// Sincroniza Master Sword na mão esquerda do esqueleto
+if (self->sword_model) {
+MtxP left_hand_mtx = body->getAnmMtx(JOINT_HAND_LEFT);
+self->sword_model->setBaseTRMtx(left_hand_mtx);
 }
-
+// Sincroniza Hylian Shield na mão direita do esqueleto
+if (self->shield_model) {
+MtxP right_hand_mtx = body->getAnmMtx(JOINT_HAND_RIGHT);
+self->shield_model->setBaseTRMtx(right_hand_mtx);
+}
+}
 static int clone_actor_execute(void* ptr) {
-    auto* self = static_cast<DarkCloneActor*>(ptr);
-    daAlink_c* link = daAlink_getAlinkActorClass();
-    if (!link || link != g_last_link_instance || fopAcM_GetRoomNo(link) != fopAcM_GetRoomNo(self) || self->hp <= 0) {
-        if (self->slot_index >= 0 && self->slot_index < MAX_CLONES) {
-            g_clone_ids[ self->slot_index ] = 0;
-        }
-        if (svc_actor && self->visual_dn_id != 0) {
-            svc_actor->delete_actor(mod_ctx, self->visual_dn_id);
-            self->visual_dn_id = 0;
-        }
-        fopAcM_delete(self);
-        return 1;
-    }
-
-    fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
-    fopAcM_setCullSizeFar(self, 10000.0f);
-
-    self->anim_tick++;
-    if (self->attack_timer > 0)  self->attack_timer--;
-    if (self->roll_timer > 0)    self->roll_timer--;
-    if (self->roll_cooldown > 0) self->roll_cooldown--;
-    if (self->hurt_cooldown > 0) self->hurt_cooldown--;
-    if (self->guard_timer > 0) {
-        self->guard_timer--;
-        if (self->guard_timer == 0) self->is_guarding = false;
-    }
-
-    self->is_moving = false;
-    self->current.pos.y = link->current.pos.y;
-
-    if (self->stunned_timer > 0) {
-        self->stunned_timer--;
-        self->eyePos = self->current.pos;
-        self->attention_info.position = self->current.pos;
-        sync_warrior_visual_body(self);
-        return 1;
-    }
-
-    std::vector<fopAc_ac_c*> targets;
-    fopAcM_Search(collect_targets_cb, &targets);
-
-    fopAc_ac_c* locked_actor = dComIfGp_getAttention()->LockonTarget(0);
-    if (locked_actor && locked_actor != link && fopAcM_GetGroup(locked_actor) == fopAc_ENEMY_e) {
-        fopEn_enemy_c* locked_enemy = static_cast<fopEn_enemy_c*>(locked_actor);
-        if (!locked_enemy->checkDeadFlg() && std::find(targets.begin(), targets.end(), locked_actor) == targets.end()) {
-            targets.push_back(locked_actor);
-        }
-    }
-
-    std::sort(targets.begin(), targets.end(), [link](fopAc_ac_c* a, fopAc_ac_c* b) {
-        return fopAcM_searchActorDistanceXZ(link, a) < fopAcM_searchActorDistanceXZ(link, b);
-    });
-
-    int unlocked_skills = get_unlocked_hidden_skills_count();
-    int exact_player_damage = get_link_exact_sword_damage();
-
-    if (!targets.empty()) {
-        fopAc_ac_c* target = targets[ self->slot_index % targets.size() ];
-
-        float dx = target->current.pos.x - self->current.pos.x;
-        float dz = target->current.pos.z - self->current.pos.z;
-        float dist = std::sqrt(dx * dx + dz * dz);
-
-        self->shape_angle.y = cM_atan2s(dx, dz);
-        self->current.angle.y = self->shape_angle.y;
-
-        if (fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
-            fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
-            float dist_to_link = fopAcM_searchActorDistanceXZ(link, target);
-            if (dist < dist_to_link) {
-                enemy->attention_info.position = self->current.pos;
-                enemy->shape_angle.y = cM_atan2s(-dx, -dz);
-                enemy->current.angle.y = enemy->shape_angle.y;
-            }
-        }
-
-        if (dist > CLONE_ATTACK_RANGE) {
-            self->is_guarding = false;
-            self->is_moving = true;
-
-            if (dist > CLONE_ROLL_DIST && self->roll_timer == 0 && self->roll_cooldown == 0) {
-                self->roll_timer = CLONE_ROLL_DURATION;
-                self->roll_cooldown = 28;
-                link->seStartSystem(Z2SE_AL_V_SOTOMO_ROLL);
-            }
-
-            float current_speed = (self->roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
-            self->current.pos.x += (dx / dist) * current_speed;
-            self->current.pos.z += (dz / dist) * current_speed;
-        } else {
-            if (dist > CLONE_STOP_DIST) {
-                self->current.pos.x += (dx / dist) * (CLONE_RUN_SPEED * 0.45f);
-                self->current.pos.z += (dz / dist) * (CLONE_RUN_SPEED * 0.45f);
-            }
-
-            if (self->attack_timer > 0 && !self->is_guarding && (std::rand() % 100) < 20) {
-                self->is_guarding = true;
-                self->guard_timer = CLONE_GUARD_DURATION;
-            }
-
-            if (dist < 145.0f && self->hurt_cooldown == 0 && self->roll_timer == 0) {
-                float nx = (dist > 1.0f) ? (dx / dist) : cM_ssin(self->shape_angle.y);
-                float nz = (dist > 1.0f) ? (dz / dist) : cM_scos(self->shape_angle.y);
-
-                if (self->is_guarding && dComIfGs_getSelectEquipShield() != dItemNo_NONE_e) {
-                    link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
-                    self->hurt_cooldown = 32;
-                    self->current.pos.x -= nx * 22.0f;
-                    self->current.pos.z -= nz * 22.0f;
-                } else {
-                    self->hp -= 4;
-                    self->hurt_cooldown = 38;
-                    self->current.pos.x -= nx * 42.0f;
-                    self->current.pos.z -= nz * 42.0f;
-                    link->seStartSystem(Z2SE_AL_DAMAGE_NORMAL);
-
-                    if ((std::rand() % 100) < 25) {
-                        self->stunned_timer = CLONE_STUN_DURATION;
-                        self->is_guarding = false;
-                        link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
-                    }
-                }
-            }
-
-            if (self->attack_timer == CLONE_ATTACK_COOLDOWN - 6 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
-                fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
-                if (!enemy->checkDeadFlg()) {
-                    if (self->current_move == MOVE_SHIELD_BASH) {
+auto* self = static_cast<DarkCloneActor*>(ptr);
+daAlink_c* link = daAlink_getAlinkActorClass();
+if (!link || link != g_last_link_instance || fopAcM_GetRoomNo(link) != fopAcM_GetRoomNo(self) || self->hp <= 0) {
+if (self->slot_index >= 0 && self->slot_index < MAX_CLONES) {
+g_clone_ids[self->slot_index] = 0;
+}
+fopAcM_delete(self);
+return 1;
+}
+self->anim_tick++;
+if (self->attack_timer > 0) self->attack_timer--;
+if (self->roll_timer > 0) self->roll_timer--;
+if (self->roll_cooldown > 0) self->roll_cooldown--;
+if (self->hurt_cooldown > 0) self->hurt_cooldown--;
+if (self->guard_timer > 0) {
+self->guard_timer--;
+if (self->guard_timer == 0) self->is_guarding = false;
+}
+self->is_moving = false;
+self->current.pos.y = link->current.pos.y;
+if (self->stunned_timer > 0) {
+self->stunned_timer--;
+update_clone_matrices(self);
+return 1;
+}
+std::vector<fopAc_ac_c*> targets;
+fopAcM_Search(collect_targets_cb, &targets);
+fopAc_ac_c* locked_actor = dComIfGp_getAttention()->LockonTarget(0);
+if (locked_actor && locked_actor != link && fopAcM_GetGroup(locked_actor) == fopAc_ENEMY_e) {
+fopEn_enemy_c* locked_enemy = static_cast<fopEn_enemy_c*>(locked_actor);
+if (!locked_enemy->checkDeadFlg() && std::find(targets.begin(), targets.end(), locked_actor) == targets.end()) {
+targets.push_back(locked_actor);
+}
+}
+std::sort(targets.begin(), targets.end(), [link](fopAc_ac_c* a, fopAc_ac_c* b) {
+return fopAcM_searchActorDistanceXZ(link, a) < fopAcM_searchActorDistanceXZ(link, b);
+});
+int unlocked_skills = get_unlocked_hidden_skills_count();
+int exact_player_damage = get_link_exact_sword_damage();
+if (!targets.empty()) {
+fopAc_ac_c* target = targets[self->slot_index % targets.size()];
+float dx = target->current.pos.x - self->current.pos.x;
+float dz = target->current.pos.z - self->current.pos.z;
+float dist = std::sqrt(dx * dx + dz * dz);
+self->shape_angle.y = cM_atan2s(dx, dz);
+self->current.angle.y = self->shape_angle.y;
+if (fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
+fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
+float dist_to_link = fopAcM_searchActorDistanceXZ(link, target);
+if (dist < dist_to_link) {
+enemy->attention_info.position = self->current.pos;
+enemy->shape_angle.y = cM_atan2s(-dx, -dz);
+enemy->current.angle.y = enemy->shape_angle.y;
+}
+}
+if (dist > CLONE_ATTACK_RANGE) {
+self->is_guarding = false;
+self->is_moving = true;
+if (dist > CLONE_ROLL_DIST && self->roll_timer == 0 && self->roll_cooldown == 0) {
+self->roll_timer = CLONE_ROLL_DURATION;
+self->roll_cooldown = 28;
+link->seStartSystem(Z2SE_AL_V_SOTOMO_ROLL);
+}
+float current_speed = (self->roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
+self->current.pos.x += (dx / dist) * current_speed;
+self->current.pos.z += (dz / dist) * current_speed;
+} else {
+if (dist > CLONE_STOP_DIST) {
+self->is_moving = true;
+self->current.pos.x += (dx / dist) * (CLONE_RUN_SPEED * 0.45f);
+self->current.pos.z += (dz / dist) * (CLONE_RUN_SPEED * 0.45f);
+}
+if (self->attack_timer > 0 && !self->is_guarding && (std::rand() % 100) < 20) {
+self->is_guarding = true;
+self->guard_timer = CLONE_GUARD_DURATION;
+}
+if (dist < 145.0f && self->hurt_cooldown == 0 && self->roll_timer == 0) {
+float nx = (dist > 1.0f) ? (dx / dist) : cM_ssin(self->shape_angle.y);
+float nz = (dist > 1.0f) ? (dz / dist) : cM_scos(self->shape_angle.y);
+if (self->is_guarding) {
+link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
+self->hurt_cooldown = 32;
+self->current.pos.x -= nx * 22.0f;
+self->current.pos.z -= nz * 22.0f;
+} else {
+self->hp -= 4;
+self->hurt_cooldown = 38;
+self->current.pos.x -= nx * 42.0f;
+self->current.pos.z -= nz * 42.0f;
+link->seStartSystem(Z2SE_AL_DAMAGE_NORMAL);
+if ((std::rand() % 100) < 25) {
+self->stunned_timer = CLONE_STUN_DURATION;
+self->is_guarding = false;
+link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
+}
+}
+}
+if (self->attack_timer == CLONE_ATTACK_COOLDOWN - 6 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
+fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
+if (!enemy->checkDeadFlg()) {
+if (self->current_move == MOVE_SHIELD_BASH) {
 enemy->onDownFlg();
 enemy->speedF = -24.0f;
 enemy->speed.y = 14.0f;
@@ -494,18 +459,34 @@ self->current.pos.z += (dz / dist) * current_speed;
 self->home.pos = self->current.pos;
 self->eyePos = self->current.pos;
 self->attention_info.position = self->current.pos;
-sync_warrior_visual_body(self);
+update_clone_matrices(self);
 return 1;
 }
-static int clone_actor_draw(void*) {
+static int clone_actor_draw(void* ptr) {
+auto* self = static_cast<DarkCloneActor*>(ptr);
+if (!self->model_morf) return 1;
+g_env_light.settingTevStruct(0, &self->current.pos, &self->tevStr);
+g_env_light.setLightTevColorType_MAJI(self->model_morf->getModel(), &self->tevStr);
+// Desenha o corpo do Dark Link (DkLink.arc)
+self->model_morf->entryDL();
+// Desenha a Master Sword
+if (self->sword_model) {
+g_env_light.setLightTevColorType_MAJI(self->sword_model, &self->tevStr);
+mDoExt_modelUpdateDL(self->sword_model);
+}
+// Desenha o Hylian Shield
+if (self->shield_model) {
+g_env_light.setLightTevColorType_MAJI(self->shield_model, &self->tevStr);
+mDoExt_modelUpdateDL(self->shield_model);
+}
 return 1;
 }
 static void spawn_real_clone_actor(daAlink_c* link) {
 if (!svc_actor || g_clone_profile == 0) return;
 int slot = -1;
 for (int i = 0; i < MAX_CLONES; ++i) {
-if (g_clone_ids[ i ] == 0 || fopAcM_SearchByID(g_clone_ids[ i ]) == nullptr) {
-g_clone_ids[ i ] = 0;
+if (g_clone_ids[i] == 0 || fopAcM_SearchByID(g_clone_ids[i]) == nullptr) {
+g_clone_ids[i] = 0;
 slot = i;
 break;
 }
@@ -530,7 +511,7 @@ params.scale.y = CLONE_SCALE;
 params.scale.z = CLONE_SCALE;
 ActorId new_id = 0;
 if (svc_actor->create_actor(mod_ctx, g_clone_profile, &params, &new_id) == MOD_OK && new_id != 0) {
-g_clone_ids[ slot ] = new_id;
+g_clone_ids[slot] = new_id;
 link->seStartSystem(Z2SE_SY_CURSOR_OK);
 }
 }
@@ -570,11 +551,11 @@ if (link != g_last_link_instance) {
 clear_all_active_clones();
 g_last_link_instance = link;
 }
-bool pressed_now = is_c_left_pressed();
-if (pressed_now && !g_c_left_was_pressed) {
+bool pressed_now = is_summon_button_pressed();
+if (pressed_now && !g_summon_btn_was_pressed) {
 spawn_real_clone_actor(link);
 }
-g_c_left_was_pressed = pressed_now;
+g_summon_btn_was_pressed = pressed_now;
 return MOD_OK;
 }
 MOD_EXPORT ModResult mod_shutdown(ModError*) {
