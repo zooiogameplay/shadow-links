@@ -288,7 +288,6 @@ static int clone_actor_execute(void* ptr) {
                     }
                 }
             }
-
 if (self->attack_timer == CLONE_ATTACK_COOLDOWN - 6 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
 fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
 if (!enemy->checkDeadFlg()) {
