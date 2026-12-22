@@ -38,11 +38,9 @@ static constexpr int CLONE_ROLL_DURATION = 15;
 static constexpr int CLONE_GUARD_DURATION = 22;
 static constexpr int CLONE_STUN_DURATION = 40;
 
-static constexpr u16 RES_INDEX_LINK_BMD = 0x0003;
-static constexpr u16 RES_INDEX_MASTER_SWORD = 0x000E;
-static constexpr u16 RES_INDEX_HYLIAN_SHIELD = 0x0013;
-static constexpr u16 JOINT_HAND_LEFT = 16;
-static constexpr u16 JOINT_HAND_RIGHT = 24;
+// Juntas (bones) das mãos no esqueleto oficial do daAlink_c
+static constexpr u16 JOINT_HAND_LEFT = 16;  // Espada (Master Sword)
+static constexpr u16 JOINT_HAND_RIGHT = 24; // Escudo (Hylian Shield)
 
 enum CloneMoveType {
     MOVE_BASIC_SLASH = 0,
@@ -53,7 +51,6 @@ enum CloneMoveType {
 };
 
 struct DarkCloneActor : public fopAc_ac_c {
-    request_of_phase_process_class res_phase;
     mDoExt_McaMorfSO* model_morf;
     J3DModel* sword_model;
     J3DModel* shield_model;
@@ -66,10 +63,8 @@ struct DarkCloneActor : public fopAc_ac_c {
     int hurt_cooldown;
     int stunned_timer;
     int anim_tick;
-    int current_bck_idx;
     bool is_guarding;
     bool is_moving;
-    bool res_loaded;
     CloneMoveType current_move;
 };
 
@@ -93,10 +88,15 @@ static void clear_all_active_clones() {
 
 static int clone_actor_create_heap(fopAc_ac_c* actor_ptr) {
     auto* self = static_cast<DarkCloneActor*>(actor_ptr);
+    daAlink_c* link = daAlink_getAlinkActorClass();
+    if (!link || !link->mpLinkModel) {
+        mods::log::error("DkClone: daAlink_c ou mpLinkModel indisponivel");
+        return 0;
+    }
 
-    J3DModelData* body_data = static_cast<J3DModelData*>(dComIfG_getObjectRes("DkLink", RES_INDEX_LINK_BMD));
+    // Usa diretamente o J3DModelData já carregado e validado do Link
+    J3DModelData* body_data = link->mpLinkModel->getModelData();
     if (!body_data) {
-        mods::log::error("DkClone: Falha ao ler modelo principal dentro de DkLink.arc");
         return 0;
     }
 
@@ -117,14 +117,13 @@ static int clone_actor_create_heap(fopAc_ac_c* actor_ptr) {
         return 0;
     }
 
-    J3DModelData* sword_data = static_cast<J3DModelData*>(dComIfG_getObjectRes("DkLink", RES_INDEX_MASTER_SWORD));
-    if (sword_data) {
-        self->sword_model = mDoExt_J3DModel__create(sword_data, 0x80000, 0x11000084);
+    // Clona a malha da espada equipada (Master Sword) e do escudo (Hylian Shield)
+    if (link->mpSwMModel && link->mpSwMModel->getModelData()) {
+        self->sword_model = mDoExt_J3DModel__create(link->mpSwMModel->getModelData(), 0x80000, 0x11000084);
     }
 
-    J3DModelData* shield_data = static_cast<J3DModelData*>(dComIfG_getObjectRes("DkLink", RES_INDEX_HYLIAN_SHIELD));
-    if (shield_data) {
-        self->shield_model = mDoExt_J3DModel__create(shield_data, 0x80000, 0x11000084);
+    if (link->mpShieldModel && link->mpShieldModel->getModelData()) {
+        self->shield_model = mDoExt_J3DModel__create(link->mpShieldModel->getModelData(), 0x80000, 0x11000084);
     }
 
     return 1;
@@ -134,22 +133,12 @@ static int clone_actor_create(void* ptr) {
     auto* self = static_cast<DarkCloneActor*>(ptr);
     fopAcM_ct(self, DarkCloneActor);
 
-    int phase_state = dComIfG_resLoad(&self->res_phase, "DkLink");
-    if (phase_state != cPhs_COMPLEATE_e) {
-        if (phase_state == cPhs_ERROR_e) {
-            mods::log::error("DkClone: DkLink.arc nao encontrado em res/Object/DkLink.arc");
-        }
-        return phase_state;
-    }
-
-    self->res_loaded = true;
     self->model_morf = nullptr;
     self->sword_model = nullptr;
     self->shield_model = nullptr;
-    self->current_bck_idx = -1;
 
-    if (!fopAcM_entrySolidHeap(self, clone_actor_create_heap, 0x18000)) {
-        mods::log::error("DkClone: Falha ao alocar SolidHeap para o clone");
+    if (!fopAcM_entrySolidHeap(self, clone_actor_create_heap, 0x20000)) {
+        mods::log::error("DkClone: Falha ao alocar SolidHeap");
         return cPhs_ERROR_e;
     }
 
@@ -171,7 +160,6 @@ static int clone_actor_create(void* ptr) {
     fopAcM_setCullSizeBox(self, -500.0f, -200.0f, -500.0f, 500.0f, 500.0f, 500.0f);
     fopAcM_setCullSizeFar(self, 10000.0f);
 
-    mods::log::info("DkClone: Clone invocado com sucesso no slot {}", self->slot_index);
     return cPhs_COMPLEATE_e;
 }
 
@@ -179,12 +167,7 @@ static int clone_actor_is_delete(void*) {
     return 1;
 }
 
-static int clone_actor_delete(void* ptr) {
-    auto* self = static_cast<DarkCloneActor*>(ptr);
-    if (self->res_loaded) {
-        dComIfG_resDelete(&self->res_phase, "DkLink");
-        self->res_loaded = false;
-    }
+static int clone_actor_delete(void*) {
     return 1;
 }
 
@@ -195,7 +178,6 @@ static int get_link_exact_sword_damage() {
     return 1;
 }
 
-// Responde exclusivamente ao D-Pad Esquerdo
 static bool is_summon_button_pressed() {
     u32 trig = mDoCPd_c::getTrig(0);
     u32 hold = mDoCPd_c::getHold(0);
@@ -257,7 +239,7 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
     return nullptr;
 }
 
-static void update_clone_matrices(DarkCloneActor* self) {
+static void update_clone_matrices(DarkCloneActor* self, daAlink_c* link) {
     if (!self->model_morf) return;
 
     J3DModel* body = self->model_morf->getModel();
@@ -306,15 +288,48 @@ static void update_clone_matrices(DarkCloneActor* self) {
     mDoMtx_stack_c::scaleM(CLONE_SCALE, CLONE_SCALE, CLONE_SCALE);
 
     body->setBaseTRMtx(mDoMtx_stack_c::get());
-self->model_morf->play(0, dComIfGp_getReverb(fopAcM_GetRoomNo(self)));
-self->model_morf->modelCalc();
-if (self->sword_model) {
-MtxP left_hand_mtx = body->getAnmMtx(JOINT_HAND_LEFT);
-self->sword_model->setBaseTRMtx(left_hand_mtx);
-}
-if (self->shield_model) {
-MtxP right_hand_mtx = body->getAnmMtx(JOINT_HAND_RIGHT);
-self->shield_model->setBaseTRMtx(right_hand_mtx);
+
+    // Copia as transformações de junta (ossos) do Link para manter postura natural
+    if (link && link->mpLinkModel) {
+        J3DModelData* data = body->getModelData();
+        u16 joint_num = data->getJointNum();
+        for (u16 j = 0; j < joint_num; ++j) {
+            cMtx_concat(mDoMtx_stack_c::get(), link->mpLinkModel->getAnmMtx(j), body->getAnmMtx(j));
+        }
+    } else {
+        body->calc();
+    }
+
+    if (self->sword_model) {
+        self->sword_model->setBaseTRMtx(body->getAnmMtx(JOINT_HAND_LEFT));
+        self->sword_model->calc();
+    }
+
+    if (self->shield_model) {
+        self->shield_model->setBaseTRMtx(body->getAnmMtx(JOINT_HAND_RIGHT));
+        self->shield_model->calc();
+    }
+
+// Brilho vermelho nos olhos do Dark Link
+if (self->anim_tick % 2 == 0) {
+float fwd_x = cM_ssin(render_angle);
+float fwd_z = cM_scos(render_angle);
+float right_x = cM_scos(render_angle);
+float right_z = -cM_ssin(render_angle);
+cXyz left_eye{
+synced_pos.x + fwd_x * 18.0f - right_x * 4.5f,
+synced_pos.y + 132.0f,
+synced_pos.z + fwd_z * 18.0f - right_z * 4.5f
+};
+cXyz right_eye{
+synced_pos.x + fwd_x * 18.0f + right_x * 4.5f,
+synced_pos.y + 132.0f,
+synced_pos.z + fwd_z * 18.0f + right_z * 4.5f
+};
+csXyz eye_ang(0, render_angle, 0);
+cXyz eye_scale(0.16f, 0.16f, 0.16f);
+dComIfGp_particle_set(0x0024, &left_eye, &eye_ang, &eye_scale);
+dComIfGp_particle_set(0x0024, &right_eye, &eye_ang, &eye_scale);
 }
 }
 static int clone_actor_execute(void* ptr) {
@@ -340,7 +355,7 @@ self->is_moving = false;
 self->current.pos.y = link->current.pos.y;
 if (self->stunned_timer > 0) {
 self->stunned_timer--;
-update_clone_matrices(self);
+update_clone_matrices(self, link);
 return 1;
 }
 std::vector<fopAc_ac_c*> targets;
@@ -462,15 +477,24 @@ self->current.pos.z += (dz / dist) * current_speed;
 self->home.pos = self->current.pos;
 self->eyePos = self->current.pos;
 self->attention_info.position = self->current.pos;
-update_clone_matrices(self);
+update_clone_matrices(self, link);
 return 1;
 }
 static int clone_actor_draw(void* ptr) {
 auto* self = static_cast<DarkCloneActor*>(ptr);
 if (!self->model_morf) return 1;
+J3DModel* body = self->model_morf->getModel();
+if (!body) return 1;
 g_env_light.settingTevStruct(0, &self->current.pos, &self->tevStr);
-g_env_light.setLightTevColorType_MAJI(self->model_morf->getModel(), &self->tevStr);
-self->model_morf->entryDL();
+// Aplica tonalidade sombria (Dark Link) sem alterar o Link original
+self->tevStr.AmbCol.r = 10;
+self->tevStr.AmbCol.g = 10;
+self->tevStr.AmbCol.b = 14;
+self->tevStr.TevColor.r = -90;
+self->tevStr.TevColor.g = -90;
+self->tevStr.TevColor.b = -80;
+g_env_light.setLightTevColorType_MAJI(body, &self->tevStr);
+mDoExt_modelUpdateDL(body);
 if (self->sword_model) {
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &self->tevStr);
 mDoExt_modelUpdateDL(self->sword_model);
