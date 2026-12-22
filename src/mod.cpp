@@ -763,15 +763,14 @@ self->pose.prev_pos_x = self->current.pos.x;
 self->pose.prev_pos_z = self->current.pos.z;
 self->pose.prev_yaw = self->shape_angle.y;
 self->current.pos.y = resolve_ground_height(self->current.pos, self->current.pos.y);
-self->cc_stts.Init(100, 0xFF, self);
-self->at_sph.Set(s_at_sph_src);
-self->at_sph.SetStts(&self->cc_stts);
-self->tg_sph.Set(s_tg_sph_src);
-self->tg_sph.SetStts(&self->cc_stts);
-self->tg_sph.SetTgNoHitMark(1);
-fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
-fopAcM_setCullSizeBox(self, -500.0f, -200.0f, -500.0f, 500.0f, 500.0f, 500.0f);
-fopAcM_setCullSizeFar(self, 10000.0f);
+    self->cc_stts.Init(100, 0xFF, self);
+    self->at_sph.Set(s_at_sph_src);
+    self->at_sph.SetStts(&self->cc_stts);
+    self->tg_sph.Set(s_tg_sph_src);
+    self->tg_sph.SetStts(&self->cc_stts);
+    self->tg_sph.SetTgNoHitMark(1);   // <--- APAGUE APENAS ESTA LINHA (linha 771)
+
+    fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
 return cPhs_COMPLEATE_e;
 }
 static int clone_actor_is_delete(void*) {
