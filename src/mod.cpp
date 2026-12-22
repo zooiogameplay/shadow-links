@@ -443,8 +443,10 @@ right_eye_pos.x = rx + fwd_x * 14.0f + right_x * 4.5f;
 right_eye_pos.y = self->current.pos.y + y_offset + 122.0f;
 right_eye_pos.z = rz + fwd_z * 14.0f + right_z * 4.5f;
 GXColor eye_red = {255, 25, 25, 255};
-mDoExt_drawSphere(&left_eye_pos, 2.2f, eye_red);
-mDoExt_drawSphere(&right_eye_pos, 2.2f, eye_red);
+csXyz eye_ang(0, render_angle, 0);
+cXyz eye_scale(0.18f, 0.18f, 0.18f);
+dComIfGp_particle_set(0x0024, &left_eye_pos, &eye_ang, &eye_scale);
+dComIfGp_particle_set(0x0024, &right_eye_pos, &eye_ang, &eye_scale);
 return 1;
 }
 static void on_link_execute_post(ModContext*, void*, void*, void*) {
