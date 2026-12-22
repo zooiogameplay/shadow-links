@@ -288,6 +288,7 @@ static int clone_actor_execute(void* ptr) {
                     }
                 }
             }
+
 if (self->attack_timer == CLONE_ATTACK_COOLDOWN - 6 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
 fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
 if (!enemy->checkDeadFlg()) {
@@ -369,8 +370,7 @@ mDoExt_modelEntryDL(piece);
 piece->setBaseTRMtx(saved_base);
 g_env_light.setLightTevColorType_MAJI(piece, orig_tev);
 }
-template 
-static void draw_optional_link_parts(T* link, MtxP delta_mtx, dKy_tevstr_c* dark_tev, dKy_tevstr_c* orig_tev) {
+static void draw_optional_link_parts(auto* link, MtxP delta_mtx, dKy_tevstr_c* dark_tev, dKy_tevstr_c* orig_tev) {
 if constexpr (requires { link->mpLinkHeadModel; }) {
 draw_link_piece_at(link->mpLinkHeadModel, delta_mtx, dark_tev, orig_tev);
 }
