@@ -297,7 +297,7 @@ static bool is_summon_button_pressed() {
 
 static int get_unlocked_hidden_skills_count() {
     int count = 0;
-    static const u16 skill_bits = {0x2904, 0x2908, 0x2910, 0x2920, 0x2940, 0x2980, 0x2A01};
+       static const u16 skill_bits[7] = {0x2904, 0x2908, 0x2910, 0x2920, 0x2940, 0x2980, 0x2A01};
     for (int i = 0; i < 7; ++i) {
         if (dComIfGs_isEventBit(skill_bits[i])) count++;
     }
