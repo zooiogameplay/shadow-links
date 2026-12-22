@@ -38,8 +38,8 @@ static constexpr int CLONE_ROLL_DURATION = 15;
 static constexpr int CLONE_GUARD_DURATION = 22;
 static constexpr int CLONE_STUN_DURATION = 40;
 
-// Índices padrão de juntas (bones) e recursos do Alink/DkLink.arc
-static constexpr u16 RES_INDEX_LINK_BMD = 0x0003;      // Modelo principal do Link
+// Índices padrão de juntas (bones) e recursos do DkLink.arc
+static constexpr u16 RES_INDEX_LINK_BMD = 0x0003;      // Modelo principal do Dark Link
 static constexpr u16 RES_INDEX_MASTER_SWORD = 0x000E;  // Modelo da Master Sword
 static constexpr u16 RES_INDEX_HYLIAN_SHIELD = 0x0013; // Modelo do Hylian Shield
 static constexpr u16 JOINT_HAND_LEFT = 16;             // Mão esquerda (Espada)
@@ -92,17 +92,8 @@ static void clear_all_active_clones() {
     }
 }
 
-static void set_clone_animation(DarkCloneActor* self, int bck_index, u8 loop_mode, f32 morf, f32 speed) {
-    if (!self->model_morf || self->current_bck_idx == bck_index) return;
-    J3DAnmTransform* anm = static_cast<J3DAnmTransform*>(dComIfG_getObjectRes("DkLink", bck_index));
-    if (anm) {
-        self->model_morf->setAnm(anm, loop_mode, morf, speed, 0.0f, -1.0f);
-        self->current_bck_idx = bck_index;
-    }
-}
-
-static int clone_actor_create_heap(void* ptr) {
-    auto* self = static_cast<DarkCloneActor*>(ptr);
+static int clone_actor_create_heap(fopAc_ac_c* actor_ptr) {
+    auto* self = static_cast<DarkCloneActor*>(actor_ptr);
 
     J3DModelData* body_data = static_cast<J3DModelData*>(dComIfG_getObjectRes("DkLink", RES_INDEX_LINK_BMD));
     if (!body_data) {
@@ -110,12 +101,23 @@ static int clone_actor_create_heap(void* ptr) {
         return 0;
     }
 
-    self->model_morf = new mDoExt_McaMorfSO(body_data, nullptr, nullptr, nullptr, 2, 1.0f, 0, -1, &self->sound, 0x80000, 0x11000284);
+    self->model_morf = new mDoExt_McaMorfSO(
+        body_data,
+        nullptr,
+        nullptr,
+        nullptr,
+        2,
+        1.0f,
+        0,
+        -1,
+        nullptr,
+        0x80000,
+        0x11000284
+    );
     if (!self->model_morf || !self->model_morf->getModel()) {
         return 0;
     }
 
-    // Carrega Master Sword e Hylian Shield do mesmo pacote DkLink.arc
     J3DModelData* sword_data = static_cast<J3DModelData*>(dComIfG_getObjectRes("DkLink", RES_INDEX_MASTER_SWORD));
     if (sword_data) {
         self->sword_model = mDoExt_J3DModel__create(sword_data, 0x80000, 0x11000084);
@@ -133,7 +135,6 @@ static int clone_actor_create(void* ptr) {
     auto* self = static_cast<DarkCloneActor*>(ptr);
     fopAcM_ct(self, DarkCloneActor);
 
-    // Carrega o arquivo DkLink.arc da pasta res/Object/
     int phase_state = dComIfG_resLoad(&self->res_phase, "DkLink");
     if (phase_state != cPhs_COMPLEATE_e) {
         return phase_state;
@@ -145,7 +146,6 @@ static int clone_actor_create(void* ptr) {
     self->shield_model = nullptr;
     self->current_bck_idx = -1;
 
-    // Aloca o SolidHeap necessário para os modelos J3D do clone
     if (!fopAcM_entrySolidHeap(self, clone_actor_create_heap, 0x18000)) {
         return cPhs_ERROR_e;
     }
@@ -293,22 +293,22 @@ static void update_clone_matrices(DarkCloneActor* self) {
     }
 
     cXyz synced_pos{
-self->current.pos.x + forward_lunge * cM_ssin(self->shape_angle.y),
-self->current.pos.y + y_offset,
-self->current.pos.z + forward_lunge * cM_scos(self->shape_angle.y)
-};
-mDoMtx_stack_c::transS(synced_pos.x, synced_pos.y, synced_pos.z);
-mDoMtx_stack_c::ZXYrotM(pitch_x, render_angle, wobble_z);
-mDoMtx_stack_c::scaleM(CLONE_SCALE, CLONE_SCALE, CLONE_SCALE);
-body->setBaseTRMtx(mDoMtx_stack_c::get());
-self->model_morf->play(0, dComIfGp_getReverb(fopAcM_GetRoomNo(self)));
+        self->current.pos.x + forward_lunge * cM_ssin(self->shape_angle.y),
+        self->current.pos.y + y_offset,
+        self->current.pos.z + forward_lunge * cM_scos(self->shape_angle.y)
+    };
+
+    mDoMtx_stack_c::transS(synced_pos.x, synced_pos.y, synced_pos.z);
+    mDoMtx_stack_c::ZXYrotM(pitch_x, render_angle, wobble_z);
+    mDoMtx_stack_c::scaleM(CLONE_SCALE, CLONE_SCALE, CLONE_SCALE);
+
+    body->setBaseTRMtx(mDoMtx_stack_c::get());
+    self->model_morf->play(0, dComIfGp_getReverb(fopAcM_GetRoomNo(self)));
 self->model_morf->modelCalc();
-// Sincroniza Master Sword na mão esquerda do esqueleto
 if (self->sword_model) {
 MtxP left_hand_mtx = body->getAnmMtx(JOINT_HAND_LEFT);
 self->sword_model->setBaseTRMtx(left_hand_mtx);
 }
-// Sincroniza Hylian Shield na mão direita do esqueleto
 if (self->shield_model) {
 MtxP right_hand_mtx = body->getAnmMtx(JOINT_HAND_RIGHT);
 self->shield_model->setBaseTRMtx(right_hand_mtx);
@@ -467,14 +467,11 @@ auto* self = static_cast<DarkCloneActor*>(ptr);
 if (!self->model_morf) return 1;
 g_env_light.settingTevStruct(0, &self->current.pos, &self->tevStr);
 g_env_light.setLightTevColorType_MAJI(self->model_morf->getModel(), &self->tevStr);
-// Desenha o corpo do Dark Link (DkLink.arc)
 self->model_morf->entryDL();
-// Desenha a Master Sword
 if (self->sword_model) {
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &self->tevStr);
 mDoExt_modelUpdateDL(self->sword_model);
 }
-// Desenha o Hylian Shield
 if (self->shield_model) {
 g_env_light.setLightTevColorType_MAJI(self->shield_model, &self->tevStr);
 mDoExt_modelUpdateDL(self->shield_model);
