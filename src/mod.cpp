@@ -358,8 +358,6 @@ dComIfGp_particle_set(0x0024, &right_eye, &eye_ang, &eye_scale);
 }
 return 1;
 }
-// Helper que desenha uma peça completa do Link (Corpo, Cabeça, Gorro, Espada, Escudo)
-// sem corromper as matrizes nem a visibilidade do jogador original
 static void draw_link_piece_at(J3DModel* piece, MtxP delta_mtx, dKy_tevstr_c* dark_tev, dKy_tevstr_c* orig_tev) {
 if (!piece) return;
 Mtx saved_base;
@@ -369,9 +367,25 @@ cMtx_concat(delta_mtx, saved_base, new_base);
 piece->setBaseTRMtx(new_base);
 g_env_light.setLightTevColorType_MAJI(piece, dark_tev);
 mDoExt_modelEntryDL(piece);
-// Restaura matriz e iluminação originais imediatamente para o Link e próximos clones
 piece->setBaseTRMtx(saved_base);
 g_env_light.setLightTevColorType_MAJI(piece, orig_tev);
+}
+static void draw_all_link_submodels(daAlink_c* link, MtxP delta_mtx, dKy_tevstr_c* dark_tev, dKy_tevstr_c* orig_tev) {
+if constexpr (requires { link->mpLinkHeadModel; }) {
+draw_link_piece_at(link->mpLinkHeadModel, delta_mtx, dark_tev, orig_tev);
+}
+if constexpr (requires { link->mpLinkHatModel; }) {
+draw_link_piece_at(link->mpLinkHatModel, delta_mtx, dark_tev, orig_tev);
+}
+if constexpr (requires { link->mpShieldModel; }) {
+draw_link_piece_at(link->mpShieldModel, delta_mtx, dark_tev, orig_tev);
+}
+if constexpr (requires { link->mpWoodShieldModel; }) {
+draw_link_piece_at(link->mpWoodShieldModel, delta_mtx, dark_tev, orig_tev);
+}
+if constexpr (requires { link->mpHylianShieldModel; }) {
+draw_link_piece_at(link->mpHylianShieldModel, delta_mtx, dark_tev, orig_tev);
+}
 }
 static int clone_actor_draw(void* ptr) {
 auto* self = static_cast<DarkCloneActor*>(ptr);
@@ -405,12 +419,10 @@ render_angle += (s16)(slash_progress * 65535.0f);
 } else if (self->current_move == MOVE_HELM_SPLITTER) {
 y_offset = 55.0f * std::sin(slash_progress * 3.14159f);
 } else {
-// Giro de ataque lateral para diferenciar da pose parada do jogador
 render_angle += (s16)(std::sin(slash_progress * 3.14159f) * 14000.0f);
 pitch_x = (s16)(std::sin(slash_progress * 3.14159f) * 2500.0f);
 }
 } else if (self->is_moving) {
-// Inclinação de corrida e balanço de passo próprio
 pitch_x = 1800;
 y_offset = std::abs(std::sin(self->anim_tick * 0.35f)) * 6.0f;
 }
@@ -419,7 +431,6 @@ self->current.pos.x + forward_lunge * cM_ssin(self->shape_angle.y),
 self->current.pos.y + y_offset,
 self->current.pos.z + forward_lunge * cM_scos(self->shape_angle.y)
 };
-// Calcula a matriz relativa entre a posição/rotação do Link e a do Clone
 Mtx inv_link_mtx;
 cMtx_inverse(link->mpLinkModel->getBaseTRMtx(), inv_link_mtx);
 mDoMtx_stack_c::transS(clone_pos.x, clone_pos.y, clone_pos.z);
@@ -427,7 +438,6 @@ mDoMtx_stack_c::ZXYrotM(pitch_x, render_angle, wobble_z);
 mDoMtx_stack_c::scaleM(CLONE_SCALE, CLONE_SCALE, CLONE_SCALE);
 Mtx delta_mtx;
 cMtx_concat(mDoMtx_stack_c::get(), inv_link_mtx, delta_mtx);
-// Prepara cor escura (Dark Link) preservando a iluminação original do jogador
 dKy_tevstr_c orig_tev = link->tevStr;
 g_env_light.settingTevStruct(0, &clone_pos, &self->tevStr);
 self->tevStr.AmbCol.r = 10;
@@ -436,11 +446,9 @@ self->tevStr.AmbCol.b = 14;
 self->tevStr.TevColor.r = -90;
 self->tevStr.TevColor.g = -90;
 self->tevStr.TevColor.b = -80;
-// Desenha todas as partes do Link (Corpo, Cabeça, Gorro e Espada)
 draw_link_piece_at(link->mpLinkModel, delta_mtx, &self->tevStr, &orig_tev);
-draw_link_piece_at(link->mpHeadModel, delta_mtx, &self->tevStr, &orig_tev);
-draw_link_piece_at(link->mpHatModel, delta_mtx, &self->tevStr, &orig_tev);
 draw_link_piece_at(link->mpSwMModel, delta_mtx, &self->tevStr, &orig_tev);
+draw_all_link_submodels(link, delta_mtx, &self->tevStr, &orig_tev);
 return 1;
 }
 static void spawn_real_clone_actor(daAlink_c* link) {
