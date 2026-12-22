@@ -2,14 +2,13 @@
 #include "mods/svc/actor.h"
 #include "mods/svc/log.hpp"
 
-#include "JSystem/J3DGraphAnimator/J3DModel.h"
 #include "d/actor/d_a_alink.h"
 #include "d/d_com_inf_game.h"
-#include "d/d_kankyo.h"
 #include "f_op/f_op_actor_mng.h"
 #include "m_Do/m_Do_controller_pad.h"
-#include "m_Do/m_Do_ext.h"
 #include "m_Do/m_Do_mtx.h"
+
+#include <dolphin/gx.h>
 
 #include <algorithm>
 #include <cmath>
@@ -342,14 +341,14 @@ float fwd_z = cM_scos(self->shape_angle.y);
 float right_x = cM_scos(self->shape_angle.y);
 float right_z = -cM_ssin(self->shape_angle.y);
 cXyz left_eye{
-self->current.pos.x + fwd_x * 18.0f - right_x * 4.5f,
-self->current.pos.y + 132.0f,
-self->current.pos.z + fwd_z * 18.0f - right_z * 4.5f
+self->current.pos.x + fwd_x * 16.0f - right_x * 4.5f,
+self->current.pos.y + 138.0f,
+self->current.pos.z + fwd_z * 16.0f - right_z * 4.5f
 };
 cXyz right_eye{
-self->current.pos.x + fwd_x * 18.0f + right_x * 4.5f,
-self->current.pos.y + 132.0f,
-self->current.pos.z + fwd_z * 18.0f + right_z * 4.5f
+self->current.pos.x + fwd_x * 16.0f + right_x * 4.5f,
+self->current.pos.y + 138.0f,
+self->current.pos.z + fwd_z * 16.0f + right_z * 4.5f
 };
 csXyz eye_ang(0, self->shape_angle.y, 0);
 cXyz eye_scale(0.16f, 0.16f, 0.16f);
@@ -358,36 +357,42 @@ dComIfGp_particle_set(0x0024, &right_eye, &eye_ang, &eye_scale);
 }
 return 1;
 }
-static void draw_link_piece_at(J3DModel* piece, MtxP delta_mtx, dKy_tevstr_c* dark_tev, dKy_tevstr_c* orig_tev) {
-if (!piece) return;
-Mtx saved_base;
-cMtx_copy(piece->getBaseTRMtx(), saved_base);
-Mtx new_base;
-cMtx_concat(delta_mtx, saved_base, new_base);
-piece->setBaseTRMtx(new_base);
-g_env_light.setLightTevColorType_MAJI(piece, dark_tev);
-mDoExt_modelEntryDL(piece);
-piece->setBaseTRMtx(saved_base);
-g_env_light.setLightTevColorType_MAJI(piece, orig_tev);
+static void gx_draw_box(float hx, float hy, float hz, u8 r, u8 g, u8 b, u8 a) {
+GXSetChanMatColor(GX_COLOR0A0, GXColor{r, g, b, a});
+GXBegin(GX_QUADS, GX_VTXFMT0, 24);
+// Frente (+Z)
+GXPosition3f32(-hx,  hy,  hz); GXPosition3f32( hx,  hy,  hz);
+GXPosition3f32( hx, -hy,  hz); GXPosition3f32(-hx, -hy,  hz);
+// Trás (-Z)
+GXPosition3f32( hx,  hy, -hz); GXPosition3f32(-hx,  hy, -hz);
+GXPosition3f32(-hx, -hy, -hz); GXPosition3f32( hx, -hy, -hz);
+// Esquerda (-X)
+GXPosition3f32(-hx,  hy, -hz); GXPosition3f32(-hx,  hy,  hz);
+GXPosition3f32(-hx, -hy,  hz); GXPosition3f32(-hx, -hy, -hz);
+// Direita (+X)
+GXPosition3f32( hx,  hy,  hz); GXPosition3f32( hx,  hy, -hz);
+GXPosition3f32( hx, -hy, -hz); GXPosition3f32( hx, -hy,  hz);
+// Topo (+Y)
+GXPosition3f32(-hx,  hy, -hz); GXPosition3f32( hx,  hy, -hz);
+GXPosition3f32( hx,  hy,  hz); GXPosition3f32(-hx,  hy,  hz);
+// Base (-Y)
+GXPosition3f32(-hx, -hy,  hz); GXPosition3f32( hx, -hy,  hz);
+GXPosition3f32( hx, -hy, -hz); GXPosition3f32(-hx, -hy, -hz);
+GXEnd();
 }
-static void draw_optional_link_parts(auto* link, MtxP delta_mtx, dKy_tevstr_c* dark_tev, dKy_tevstr_c* orig_tev) {
-if constexpr (requires { link->mpLinkHeadModel; }) {
-draw_link_piece_at(link->mpLinkHeadModel, delta_mtx, dark_tev, orig_tev);
+static void gx_draw_part(MtxP root_mtx, float ox, float oy, float oz, s16 rx, s16 ry, s16 rz, float hx, float hy, float hz, u8 r, u8 g, u8 b, u8 a) {
+mDoMtx_stack_c::copy(root_mtx);
+mDoMtx_stack_c::transM(ox, oy, oz);
+if (rx != 0 || ry != 0 || rz != 0) {
+mDoMtx_stack_c::ZXYrotM(rx, ry, rz);
 }
-if constexpr (requires { link->mpLinkHatModel; }) {
-draw_link_piece_at(link->mpLinkHatModel, delta_mtx, dark_tev, orig_tev);
-}
-if constexpr (requires { link->mpShieldModel; }) {
-draw_link_piece_at(link->mpShieldModel, delta_mtx, dark_tev, orig_tev);
-}
-if constexpr (requires { link->mShieldModel; }) {
-draw_link_piece_at(link->mShieldModel, delta_mtx, dark_tev, orig_tev);
-}
+Mtx mv;
+cMtx_concat(j3dSys.getViewMtx(), mDoMtx_stack_c::get(), mv);
+GXLoadPosMtxImm(mv, GX_PNMTX0);
+gx_draw_box(hx, hy, hz, r, g, b, a);
 }
 static int clone_actor_draw(void* ptr) {
 auto* self = static_cast<DarkCloneActor*>(ptr);
-daAlink_c* link = daAlink_getAlinkActorClass();
-if (!link || !link->mpLinkModel) return 1;
 s16 render_angle = self->shape_angle.y;
 s16 pitch_x = 0;
 s16 wobble_z = 0;
@@ -415,37 +420,56 @@ if (self->current_move == MOVE_GREAT_SPIN) {
 render_angle += (s16)(slash_progress * 65535.0f);
 } else if (self->current_move == MOVE_HELM_SPLITTER) {
 y_offset = 55.0f * std::sin(slash_progress * 3.14159f);
-} else {
-render_angle += (s16)(std::sin(slash_progress * 3.14159f) * 14000.0f);
-pitch_x = (s16)(std::sin(slash_progress * 3.14159f) * 2500.0f);
 }
-} else if (self->is_moving) {
-pitch_x = 1800;
-y_offset = std::abs(std::sin(self->anim_tick * 0.35f)) * 6.0f;
 }
 cXyz clone_pos{
 self->current.pos.x + forward_lunge * cM_ssin(self->shape_angle.y),
 self->current.pos.y + y_offset,
 self->current.pos.z + forward_lunge * cM_scos(self->shape_angle.y)
 };
-Mtx inv_link_mtx;
-cMtx_inverse(link->mpLinkModel->getBaseTRMtx(), inv_link_mtx);
 mDoMtx_stack_c::transS(clone_pos.x, clone_pos.y, clone_pos.z);
 mDoMtx_stack_c::ZXYrotM(pitch_x, render_angle, wobble_z);
-mDoMtx_stack_c::scaleM(CLONE_SCALE, CLONE_SCALE, CLONE_SCALE);
-Mtx delta_mtx;
-cMtx_concat(mDoMtx_stack_c::get(), inv_link_mtx, delta_mtx);
-dKy_tevstr_c orig_tev = link->tevStr;
-g_env_light.settingTevStruct(0, &clone_pos, &self->tevStr);
-self->tevStr.AmbCol.r = 10;
-self->tevStr.AmbCol.g = 10;
-self->tevStr.AmbCol.b = 14;
-self->tevStr.TevColor.r = -90;
-self->tevStr.TevColor.g = -90;
-self->tevStr.TevColor.b = -80;
-draw_link_piece_at(link->mpLinkModel, delta_mtx, &self->tevStr, &orig_tev);
-draw_link_piece_at(link->mpSwMModel, delta_mtx, &self->tevStr, &orig_tev);
-draw_optional_link_parts(link, delta_mtx, &self->tevStr, &orig_tev);
+Mtx root_mtx;
+cMtx_copy(mDoMtx_stack_c::get(), root_mtx);
+// Configura pipeline GX sólido sem interferir nos materiais J3D do Link
+GXClearVtxDesc();
+GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
+GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+GXSetNumChans(1);
+GXSetChanCtrl(GX_COLOR0A0, GX_FALSE, GX_SRC_REG, GX_SRC_REG, 0, GX_DF_NONE, GX_AF_NONE);
+GXSetNumTexGens(0);
+GXSetNumTevStages(1);
+GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+GXSetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
+GXSetBlendMode(GX_BM_BLEND, GX_BL_SRCALPHA, GX_BL_INVSRCALPHA, GX_LO_CLEAR);
+GXSetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
+GXSetCullMode(GX_CULL_BACK);
+GXSetCurrentMtx(GX_PNMTX0);
+u8 r = is_hurt_flash ? 140 : 18;
+u8 g = 16;
+u8 b = is_hurt_flash ? 24 : 26;
+u8 a = 242;
+float leg_swing = self->is_moving ? std::sin(self->anim_tick * 0.42f) * 5200.0f : 0.0f;
+s16 sword_pitch = is_slashing ? (s16)(-12000 + slash_progress * 26000.0f) : -4500;
+s16 sword_yaw = is_slashing ? (s16)(-9000 + slash_progress * 18000.0f) : 0;
+// Tronco e túnica sombria
+gx_draw_part(root_mtx, 0.0f, 96.0f, 0.0f, 0, 0, 0, 14.0f, 24.0f, 9.0f, r, g, b, a);
+gx_draw_part(root_mtx, 0.0f, 68.0f, 0.0f, 0, 0, 0, 15.5f, 10.0f, 10.5f, 12, 12, 18, a);
+// Cabeça e gorro pontudo do Dark Link
+gx_draw_part(root_mtx, 0.0f, 134.0f, 0.0f, 0, 0, 0, 11.5f, 12.0f, 11.5f, 24, 22, 30, a);
+gx_draw_part(root_mtx, 0.0f, 146.0f, -6.0f, -3500, 0, 0, 12.5f, 7.0f, 15.0f, r, g, b, a);
+gx_draw_part(root_mtx, 0.0f, 149.0f, -24.0f, -6500, 0, 0, 8.0f, 5.5f, 14.0f, r, g, b, a);
+// Pernas animadas
+gx_draw_part(root_mtx, -7.5f, 34.0f, 0.0f, (s16)leg_swing, 0, 0, 5.5f, 32.0f, 6.0f, 14, 14, 20, a);
+gx_draw_part(root_mtx,  7.5f, 34.0f, 0.0f, (s16)-leg_swing, 0, 0, 5.5f, 32.0f, 6.0f, 14, 14, 20, a);
+// Braço esquerdo + Master Sword sombria
+gx_draw_part(root_mtx, 19.0f, 100.0f, 6.0f, sword_pitch, sword_yaw, 0, 4.8f, 18.0f, 4.8f, r, g, b, a);
+gx_draw_part(root_mtx, 21.0f, 96.0f, 46.0f, sword_pitch, sword_yaw, 0, 2.2f, 3.2f, 44.0f, 110, 35, 165, 250);
+gx_draw_part(root_mtx, 21.0f, 96.0f, 14.0f, sword_pitch, sword_yaw, 0, 9.0f, 2.5f, 2.5f, 45, 45, 65, 255);
+// Braço direito + Hylian Shield sombrio
+float shield_fwd = self->is_guarding ? 18.0f : 8.0f;
+gx_draw_part(root_mtx, -19.0f, 98.0f, shield_fwd, 0, 0, 0, 4.8f, 18.0f, 4.8f, r, g, b, a);
+gx_draw_part(root_mtx, -22.0f, 96.0f, shield_fwd + 8.0f, 0, 4500, 0, 14.0f, 19.0f, 2.5f, 22, 26, 44, 250);
 return 1;
 }
 static void spawn_real_clone_actor(daAlink_c* link) {
