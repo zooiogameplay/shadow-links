@@ -74,7 +74,7 @@ static const dCcD_SrcSph s_at_sph_src = {
         {0x0},
     },
     {
-        {{0.0f, 0.0f, 0.0f}, 95.0f}
+        {{0.0f, 0.0f, 0.0f}, 115.0f}
     }
 };
 
@@ -150,7 +150,9 @@ static int get_link_exact_sword_damage() {
 static bool is_summon_button_pressed() {
     u32 trig = mDoCPd_c::getTrig(0);
     u32 hold = mDoCPd_c::getHold(0);
-    return ((trig | hold) & PAD_BUTTON_LEFT) != 0;
+    bool dpad_left = ((trig | hold) & PAD_BUTTON_LEFT) != 0;
+    bool c_stick_left = mDoCPd_c::getSubStickX(0) < -0.65f;
+    return dpad_left || c_stick_left;
 }
 
 static int get_unlocked_hidden_skills_count() {
@@ -238,22 +240,22 @@ static void render_shadow_clone_body(DarkCloneActor* self) {
 
     csXyz ang(0, render_angle, 0);
 
-    // IDs globais do Common.arc que sempre existem em qualquer mapa do jogo
+    // Silhueta humanoide feita com partículas residentes do Common.arc (0x0010, 0x000D, 0x0001)
     cXyz feet_pos{base.x, base.y + 15.0f, base.z};
     cXyz waist_pos{base.x, base.y + 55.0f, base.z};
     cXyz chest_pos{base.x, base.y + 95.0f, base.z};
     cXyz head_pos{base.x, base.y + 138.0f, base.z};
 
-    cXyz body_scale(0.65f, 0.65f, 0.65f);
-    cXyz head_scale(0.45f, 0.45f, 0.45f);
+    cXyz smoke_scale(0.95f, 0.95f, 0.95f);
+    cXyz core_scale(0.55f, 0.55f, 0.55f);
 
-    // Fumaça escura densa formando a silhueta humanoide do clone
-    dComIfGp_particle_set(0x0104, &feet_pos, &ang, &body_scale);
-    dComIfGp_particle_set(0x0104, &waist_pos, &ang, &body_scale);
-    dComIfGp_particle_set(0x0104, &chest_pos, &ang, &body_scale);
-    dComIfGp_particle_set(0x0104, &head_pos, &ang, &head_scale);
+    dComIfGp_particle_set(0x0010, &feet_pos, &ang, &smoke_scale);
+    dComIfGp_particle_set(0x0010, &waist_pos, &ang, &smoke_scale);
+    dComIfGp_particle_set(0x0010, &chest_pos, &ang, &smoke_scale);
+    dComIfGp_particle_set(0x000D, &chest_pos, &ang, &core_scale);
+    dComIfGp_particle_set(0x000D, &head_pos, &ang, &core_scale);
 
-    // Olhos luminosos vermelhos/dourados (partícula global de brilho 0x001E)
+    // Olhos luminosos
     cXyz left_eye{
         head_pos.x + fwd_x * 16.0f - right_x * 5.0f,
         head_pos.y + 4.0f,
@@ -264,11 +266,11 @@ static void render_shadow_clone_body(DarkCloneActor* self) {
         head_pos.y + 4.0f,
         head_pos.z + fwd_z * 16.0f + right_z * 5.0f
     };
-    cXyz eye_scale(0.32f, 0.32f, 0.32f);
-    dComIfGp_particle_set(0x001E, &left_eye, &ang, &eye_scale);
-    dComIfGp_particle_set(0x001E, &right_eye, &ang, &eye_scale);
+    cXyz eye_scale(0.40f, 0.40f, 0.40f);
+    dComIfGp_particle_set(0x0001, &left_eye, &ang, &eye_scale);
+    dComIfGp_particle_set(0x0001, &right_eye, &ang, &eye_scale);
 
-    // Lâmina da espada + rastro luminoso ao golpear
+    // Lâmina da espada
     float sword_angle_offset = is_slashing ? (-1.2f + slash_progress * 2.4f) : -0.35f;
     float sw_x = std::sin(sword_angle_offset) * right_x + std::cos(sword_angle_offset) * fwd_x;
     float sw_z = std::sin(sword_angle_offset) * right_z + std::cos(sword_angle_offset) * fwd_z;
@@ -280,18 +282,8 @@ static void render_shadow_clone_body(DarkCloneActor* self) {
             base.y + 92.0f + (is_slashing ? (15.0f - slash_progress * 30.0f) : 12.0f * (float)s),
             base.z + right_z * 16.0f + sw_z * dist_blade
         };
-        cXyz blade_scale(0.28f, 0.28f, 0.28f);
-        dComIfGp_particle_set(0x001E, &blade_pt, &ang, &blade_scale);
-    }
-
-    if (is_slashing) {
-        cXyz slash_fx{
-            base.x + fwd_x * 75.0f,
-            base.y + 95.0f,
-            base.z + fwd_z * 75.0f
-        };
-        cXyz slash_scale(0.85f, 0.85f, 0.85f);
-        dComIfGp_particle_set(0x0101, &slash_fx, &ang, &slash_scale);
+        cXyz blade_scale(0.32f, 0.32f, 0.32f);
+        dComIfGp_particle_set(0x0001, &blade_pt, &ang, &blade_scale);
     }
 }
 
@@ -307,11 +299,11 @@ static int clone_actor_execute(void* ptr) {
     }
 
     self->anim_tick++;
-if (self->attack_timer > 0) self->attack_timer--;
-if (self->roll_timer > 0) self->roll_timer--;
-if (self->roll_cooldown > 0) self->roll_cooldown--;
-if (self->hurt_cooldown > 0) self->hurt_cooldown--;
-if (self->guard_timer > 0) {
+    if (self->attack_timer > 0) self->attack_timer--;
+    if (self->roll_timer > 0) self->roll_timer--;
+    if (self->roll_cooldown > 0) self->roll_cooldown--;
+    if (self->hurt_cooldown > 0) self->hurt_cooldown--;
+    if (self->guard_timer > 0) {
 self->guard_timer--;
 if (self->guard_timer == 0) self->is_guarding = false;
 }
@@ -374,6 +366,25 @@ if (self->attack_timer > 0 && !self->is_guarding && (std::rand() % 100) < 20) {
 self->is_guarding = true;
 self->guard_timer = CLONE_GUARD_DURATION;
 }
+if (self->attack_timer == CLONE_ATTACK_COOLDOWN - 6 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
+fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
+if (!enemy->checkDeadFlg()) {
+if (self->current_move == MOVE_SHIELD_BASH) {
+enemy->onDownFlg();
+enemy->speedF = -24.0f;
+enemy->speed.y = 14.0f;
+link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
+} else {
+if (enemy->health > 0) {
+enemy->health = std::max(0, enemy->health - exact_player_damage);
+}
+enemy->speedF = -16.0f;
+enemy->speed.y = 10.0f;
+link->seStartSystem(Z2SE_HIT_SWORD);
+if (enemy->health == 0) enemy->onDownFlg();
+}
+}
+}
 if (self->attack_timer == 0 && !self->is_guarding && self->stunned_timer == 0) {
 self->current_move = choose_clone_technique(unlocked_skills);
 link->seStartSystem(Z2SE_AL_SWORD_SWING_S);
@@ -399,7 +410,6 @@ self->current.pos.x += (dx / dist) * current_speed;
 self->current.pos.z += (dz / dist) * current_speed;
 }
 }
-// Registra a esfera de ataque física (dCcD_Sph) para os inimigos sofrerem dano real do motor
 cXyz body_center{self->current.pos.x, self->current.pos.y + 70.0f, self->current.pos.z};
 self->tg_sph.SetC(body_center);
 dComIfG_Ccsp()->Set(&self->tg_sph);
@@ -458,6 +468,10 @@ ActorId new_id = 0;
 if (svc_actor->create_actor(mod_ctx, g_clone_profile, &params, &new_id) == MOD_OK && new_id != 0) {
 g_clone_ids[slot] = new_id;
 link->seStartSystem(Z2SE_SY_CURSOR_OK);
+csXyz burst_ang(0, link->shape_angle.y, 0);
+cXyz burst_scale(1.2f, 1.2f, 1.2f);
+dComIfGp_particle_set(0x0010, &params.position, &burst_ang, &burst_scale);
+mods::log::info("DkClone: Clone {} invocado em ({}, {}, {})", slot, params.position.x, params.position.y, params.position.z);
 }
 }
 extern "C" {
