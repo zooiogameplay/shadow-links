@@ -144,10 +144,9 @@ static int clone_solid_heap_cb(fopAc_ac_c* base_actor) {
     if (!link) return 0;
 
     J3DModelData* body_src = g_dark_body_data ? g_dark_body_data : (link->mpLinkModel ? link->mpLinkModel->getModelData() : nullptr);
-    J3DModelData* head_src = g_dark_head_data ? g_dark_head_data : (link->mpHeadModel ? link->mpHeadModel->getModelData() : nullptr);
 
     if (body_src) self->body_mdl = mDoExt_J3DModel__create(body_src, 0x80000, 0x11000084);
-    if (head_src) self->head_mdl = mDoExt_J3DModel__create(head_src, 0x80000, 0x11000084);
+    if (g_dark_head_data) self->head_mdl = mDoExt_J3DModel__create(g_dark_head_data, 0x80000, 0x11000084);
     if (g_dark_face_data) self->face_mdl = mDoExt_J3DModel__create(g_dark_face_data, 0x80000, 0x11000084);
     if (g_dark_hand_data) self->hand_mdl = mDoExt_J3DModel__create(g_dark_hand_data, 0x80000, 0x11000084);
 
@@ -276,6 +275,7 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
 
     return nullptr;
 }
+
 static int clone_actor_execute(void* ptr) {
     auto* self = static_cast<DarkCloneActor*>(ptr);
     daAlink_c* link = daAlink_getAlinkActorClass();
@@ -510,18 +510,13 @@ static int clone_actor_draw(void* ptr) {
     mDoMtx_stack_c::transS(rx, self->current.pos.y + y_offset, rz);
     mDoMtx_stack_c::YrotM(render_angle);
     if (pitch_x != 0) mDoMtx_stack_c::XrotM(pitch_x);
+
 if (wobble_z != 0) mDoMtx_stack_c::ZrotM(wobble_z);
 MTXCopy(mDoMtx_stack_c::get(), self->actor_mtx);
 draw_skinned_piece(self->body_mdl, self->actor_mtx, &self->tevStr);
 draw_skinned_piece(self->face_mdl, self->actor_mtx, &self->tevStr);
 draw_skinned_piece(self->hand_mdl, self->actor_mtx, &self->tevStr);
-if (self->head_mdl) {
-mDoMtx_stack_c::copy(self->actor_mtx);
-if (!g_dark_head_data) {
-mDoMtx_stack_c::transM(0.0f, 118.0f, 0.0f);
-}
-draw_skinned_piece(self->head_mdl, mDoMtx_stack_c::get(), &self->tevStr);
-}
+draw_skinned_piece(self->head_mdl, self->actor_mtx, &self->tevStr);
 if (self->sword_mdl) {
 mDoMtx_stack_c::copy(self->actor_mtx);
 if (is_slashing && self->current_move != MOVE_SHIELD_BASH) {
@@ -575,13 +570,13 @@ start_pos.y += 65.0f;
 cXyz end_pos = start_pos;
 end_pos.x += 165.0f * nx;
 end_pos.z += 165.0f * nz;
-link->mAtCps[0].OnAtSPrmBit(1);
-link->mAtCps[0].SetAtAtp(exact_player_damage);
-link->mAtCps[0].SetAtType(daAlink_c::getSwordAtType());
-link->mAtCps[0].SetAtSpl(dCcG_At_Spl_UNK_0);
-link->mAtCps[0].SetR(75.0f);
-link->mAtCps[0].SetStartEnd(start_pos, end_pos);
-dComIfG_Ccsp()->Set(&link->mAtCps[0]);
+link->mAtCps.OnAtSPrmBit(1);
+link->mAtCps.SetAtAtp(exact_player_damage);
+link->mAtCps.SetAtType(daAlink_c::getSwordAtType());
+link->mAtCps.SetAtSpl(dCcG_At_Spl_UNK_0);
+link->mAtCps.SetR(75.0f);
+link->mAtCps.SetStartEnd(start_pos, end_pos);
+dComIfG_Ccsp()->Set(&link->mAtCps);
 break;
 }
 }
@@ -641,7 +636,7 @@ mods::log::error("Falha ao registrar DarkCloneActor no ActorService");
 return MOD_ERROR;
 }
 }
-if (mods::hook::add_post(LinkExecute::entry, on_link_execute_post) != MOD_OK) {
+if (mods::hook::add_post< LinkExecute >(on_link_execute_post) != MOD_OK) {
 mods::log::error("Falha ao registrar hook post em daAlink_c::execute");
 return MOD_ERROR;
 }
