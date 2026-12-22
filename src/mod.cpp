@@ -59,7 +59,6 @@ struct DarkCloneActor : public fopAc_ac_c {
     J3DModel* body_model;
     J3DModel* hat_model;
     J3DModel* sword_model;
-    J3DModel* shield_model;
     int slot_index;
     int hp;
     int attack_timer;
@@ -135,7 +134,6 @@ static int clone_actor_create_heap(fopAc_ac_c* actor_ptr) {
     J3DModelData* body_data = link->mpLinkModel->getModelData();
     if (!body_data) return 0;
 
-    // Cria instâncias J3DModel usando DisplayList compartilhada (0x80000) — NÃO chamamos calc() nelas!
     self->body_model = mDoExt_J3DModel__create(body_data, 0x80000, 0x11000284);
     if (!self->body_model) return 0;
 
@@ -145,10 +143,6 @@ static int clone_actor_create_heap(fopAc_ac_c* actor_ptr) {
 
     if (link->mpSwMModel && link->mpSwMModel->getModelData()) {
         self->sword_model = mDoExt_J3DModel__create(link->mpSwMModel->getModelData(), 0x80000, 0x11000084);
-    }
-
-    if (link->mpShHModel && link->mpShHModel->getModelData()) {
-        self->shield_model = mDoExt_J3DModel__create(link->mpShHModel->getModelData(), 0x80000, 0x11000084);
     }
 
     return 1;
@@ -161,7 +155,6 @@ static int clone_actor_create(void* ptr) {
     self->body_model = nullptr;
     self->hat_model = nullptr;
     self->sword_model = nullptr;
-    self->shield_model = nullptr;
 
     if (!fopAcM_entrySolidHeap(self, clone_actor_create_heap, 0x60000)) {
         mods::log::error("DkClone: Falha ao alocar SolidHeap para os modelos do Link");
@@ -205,7 +198,6 @@ static int clone_actor_delete(void*) {
     return 1;
 }
 
-// Copia as matrizes de ossos já calculadas do modelo real do Link para o clone na sua posição/ângulo
 static void sync_cloned_skeleton(J3DModel* dst_model, J3DModel* src_model, MtxP delta_mtx) {
     if (!dst_model || !src_model) return;
     J3DModelData* model_data = dst_model->getModelData();
@@ -319,15 +311,15 @@ static int clone_actor_execute(void* ptr) {
     fopAcM_Search(collect_targets_cb, &targets);
 
     fopAc_ac_c* locked_actor = dComIfGp_getAttention()->LockonTarget(0);
-if (locked_actor && locked_actor != link && fopAcM_GetGroup(locked_actor) == fopAc_ENEMY_e) {
-fopEn_enemy_c* locked_enemy = (fopEn_enemy_c*)locked_actor;
-if (!locked_enemy->checkDeadFlg() && targets.count < MAX_TARGETS) {
-bool already = false;
-for (int i = 0; i < targets.count; ++i) {
-if (targets.items[i] == locked_actor) {
-already = true;
-break;
-}
+    if (locked_actor && locked_actor != link && fopAcM_GetGroup(locked_actor) == fopAc_ENEMY_e) {
+        fopEn_enemy_c* locked_enemy = (fopEn_enemy_c*)locked_actor;
+        if (!locked_enemy->checkDeadFlg() && targets.count < MAX_TARGETS) {
+            bool already = false;
+            for (int i = 0; i < targets.count; ++i) {
+                if (targets.items[i] == locked_actor) {
+                    already = true;
+                    break;
+                }
 }
 if (!already) {
 targets.items[targets.count++] = locked_actor;
@@ -453,9 +445,7 @@ static int clone_actor_draw(void* ptr) {
 DarkCloneActor* self = (DarkCloneActor*)ptr;
 daAlink_c* link = daAlink_getAlinkActorClass();
 if (!self->body_model || !link || !link->mpLinkModel) return 1;
-J3DModel* src_body = link->mpLinkModel->getModel();
-if (!src_body) return 1;
-// Calcula a matriz de transformação: (Mundo do Clone) * inversa(Mundo do Link)
+J3DModel* src_body = link->mpLinkModel;
 Mtx inv_link_mtx;
 mDoMtx_stack_c::transS(link->current.pos.x, link->current.pos.y, link->current.pos.z);
 mDoMtx_stack_c::YrotM(link->shape_angle.y);
@@ -491,7 +481,6 @@ mDoMtx_stack_c::ZXYrotM(pitch_x, render_angle, 0);
 mDoMtx_stack_c::concat(inv_link_mtx);
 Mtx delta_mtx;
 cMtx_copy(mDoMtx_stack_c::get(), delta_mtx);
-// Sincroniza todas as juntas do modelo real do Link sem rodar calc()
 sync_cloned_skeleton(self->body_model, src_body, delta_mtx);
 if (self->hat_model && link->mpLinkHatModel) {
 sync_cloned_skeleton(self->hat_model, link->mpLinkHatModel, delta_mtx);
@@ -499,10 +488,6 @@ sync_cloned_skeleton(self->hat_model, link->mpLinkHatModel, delta_mtx);
 if (self->sword_model && link->mpSwMModel) {
 sync_cloned_skeleton(self->sword_model, link->mpSwMModel, delta_mtx);
 }
-if (self->shield_model && link->mpShHModel) {
-sync_cloned_skeleton(self->shield_model, link->mpShHModel, delta_mtx);
-}
-// Aplica a coloração escura do Dark Link apenas no tevStr exclusivo deste clone
 g_env_light.settingTevStruct(0, &self->current.pos, &self->tevStr);
 self->tevStr.AmbCol.r = 10;
 self->tevStr.AmbCol.g = 10;
@@ -520,10 +505,6 @@ mDoExt_modelEntryDL(self->hat_model);
 if (self->sword_model && link->mpSwMModel) {
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &self->tevStr);
 mDoExt_modelEntryDL(self->sword_model);
-}
-if (self->shield_model && link->mpShHModel) {
-g_env_light.setLightTevColorType_MAJI(self->shield_model, &self->tevStr);
-mDoExt_modelEntryDL(self->shield_model);
 }
 return 1;
 }
