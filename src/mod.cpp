@@ -124,22 +124,21 @@ static void gx_draw_tapered_box(
 ) {
     GXSetChanMatColor(GX_COLOR0A0, GXColor{r, g, b, a});
     GXBegin(GX_QUADS, GX_VTXFMT0, 24);
-    // Frente (+Z)
     GXPosition3f32(-top_hx,  hy,  top_hz); GXPosition3f32( top_hx,  hy,  top_hz);
     GXPosition3f32( bot_hx, -hy,  bot_hz); GXPosition3f32(-bot_hx, -hy,  bot_hz);
-    // Trás (-Z)
+
     GXPosition3f32( top_hx,  hy, -top_hz); GXPosition3f32(-top_hx,  hy, -top_hz);
     GXPosition3f32(-bot_hx, -hy, -bot_hz); GXPosition3f32( bot_hx, -hy, -bot_hz);
-    // Esquerda (-X)
+
     GXPosition3f32(-top_hx,  hy, -top_hz); GXPosition3f32(-top_hx,  hy,  top_hz);
     GXPosition3f32(-bot_hx, -hy,  bot_hz); GXPosition3f32(-bot_hx, -hy, -bot_hz);
-    // Direita (+X)
+
     GXPosition3f32( top_hx,  hy,  top_hz); GXPosition3f32( top_hx,  hy, -top_hz);
     GXPosition3f32( bot_hx, -hy, -bot_hz); GXPosition3f32( bot_hx, -hy,  bot_hz);
-    // Topo (+Y)
+
     GXPosition3f32(-top_hx,  hy, -top_hz); GXPosition3f32( top_hx,  hy, -top_hz);
     GXPosition3f32( top_hx,  hy,  top_hz); GXPosition3f32(-top_hx,  hy,  top_hz);
-    // Base (-Y)
+
     GXPosition3f32(-bot_hx, -hy,  bot_hz); GXPosition3f32( bot_hx, -hy,  bot_hz);
     GXPosition3f32( bot_hx, -hy, -bot_hz); GXPosition3f32(-bot_hx, -hy, -bot_hz);
     GXEnd();
@@ -223,7 +222,6 @@ void DarkClonePacket::draw() {
         self->current.pos.z + forward_lunge * cM_scos(self->shape_angle.y)
     };
 
-    // Escala 1:1 calibrada com a altura real do Link adulto (~162 unidades até o topo da cabeça)
     mDoMtx_stack_c::transS(clone_pos.x, clone_pos.y, clone_pos.z);
     mDoMtx_stack_c::ZXYrotM(pitch_x, render_angle, wobble_z);
     mDoMtx_stack_c::scaleM(1.06f, 1.06f, 1.06f);
@@ -244,7 +242,6 @@ void DarkClonePacket::draw() {
     GXSetCullMode(GX_CULL_NONE);
     GXSetCurrentMtx(GX_PNMTX0);
 
-    // Mesma paleta de cores sombrias aprovada
     u8 tunic_r = is_hurt_flash ? 160 : 18;
     u8 tunic_g = 16;
     u8 tunic_b = is_hurt_flash ? 24 : 28;
@@ -266,9 +263,6 @@ void DarkClonePacket::draw() {
     s16 right_knee_rx = self->is_moving ? (s16)(std::max(0.0f, run_phase) * 5200.0f) : 0;
     s16 hat_sway_rx = (s16)(std::sin(self->anim_tick * 0.25f) * 900.0f + (self->is_moving ? -2200.0f : 0.0f));
 
-    // =========================================================================
-    // 1. PERNAS ARTICULADAS (COXA + JOELHO + BOTA COM DOBRA E SOLADO)
-    // =========================================================================
     for (int side = -1; side <= 1; side += 2) {
         float hip_x = side * 7.8f;
         s16 hip_rx = (side < 0) ? left_hip_rx : right_hip_rx;
@@ -280,63 +274,44 @@ void DarkClonePacket::draw() {
         Mtx thigh_mtx;
         cMtx_copy(mDoMtx_stack_c::get(), thigh_mtx);
 
-        // Coxa (calça sombria)
         gx_draw_tapered_part(thigh_mtx, 0.0f, -16.0f, 0.0f, 0, 0, 0, 5.8f, 6.2f, 4.8f, 5.2f, 16.5f, 22, 22, 32, a);
 
-        // Articulação do joelho
-mDoMtx_stack_c::copy(thigh_mtx);
-mDoMtx_stack_c::transM(0.0f, -33.0f, 0.0f);
-mDoMtx_stack_c::ZXYrotM(knee_rx, 0, 0);
-Mtx shin_mtx;
-cMtx_copy(mDoMtx_stack_c::get(), shin_mtx);
-// Dobra superior da bota + cano da bota + pé e solado
-gx_draw_part(shin_mtx, 0.0f, -3.5f, 0.0f, 0, 0, 0, 5.6f, 3.2f, 6.0f, tunic_dark_r, tunic_dark_g, tunic_dark_b, a);
-gx_draw_tapered_part(shin_mtx, 0.0f, -21.0f, 0.0f, 0, 0, 0, 5.0f, 5.3f, 4.4f, 4.8f, 15.0f, 14, 14, 20, a);
-gx_draw_part(shin_mtx, 0.0f, -38.5f, 3.2f, 0, 0, 0, 4.7f, 3.6f, 8.8f, 12, 12, 18, a);
+        mDoMtx_stack_c::copy(thigh_mtx);
+        mDoMtx_stack_c::transM(0.0f, -33.0f, 0.0f);
+        mDoMtx_stack_c::ZXYrotM(knee_rx, 0, 0);
+        Mtx shin_mtx;
+        cMtx_copy(mDoMtx_stack_c::get(), shin_mtx);
+
+        gx_draw_part(shin_mtx, 0.0f, -3.5f, 0.0f, 0, 0, 0, 5.6f, 3.2f, 6.0f, tunic_dark_r, tunic_dark_g, tunic_dark_b, a);
+        gx_draw_tapered_part(shin_mtx, 0.0f, -21.0f, 0.0f, 0, 0, 0, 5.0f, 5.3f, 4.4f, 4.8f, 15.0f, 14, 14, 20, a);
+        gx_draw_part(shin_mtx, 0.0f, -38.5f, 3.2f, 0, 0, 0, 4.7f, 3.6f, 8.8f, 12, 12, 18, a);
 gx_draw_part(shin_mtx, 0.0f, -42.2f, 3.2f, 0, 0, 0, 4.9f, 1.0f, 9.1f, 8, 8, 12, a);
 }
-// =========================================================================
-// 2. TRONCO, TÚNICA DO HERÓI, COTA DE MALHA, CINTO E BAINHA NAS COSTAS
-// =========================================================================
-// Peitoral esculpido (mais largo nos ombros, afunilado na cintura)
 gx_draw_tapered_part(root_mtx, 0.0f, 106.0f, 0.0f, 0, 0, 0, 15.5f, 9.6f, 11.8f, 7.8f, 19.0f, tunic_r, tunic_g, tunic_b, a);
-// Detalhe em "V" da cota de malha no peito e gola alta
 gx_draw_tapered_part(root_mtx, 0.0f, 121.0f, 4.2f, 0, 0, 0, 7.5f, 5.2f, 3.2f, 4.2f, 5.5f, trim_r, trim_g, trim_b, a);
 gx_draw_part(root_mtx, 0.0f, 127.0f, 0.0f, 0, 0, 0, 7.2f, 3.0f, 7.2f, trim_r, trim_g, trim_b, a);
-// Cinto largo da cintura + fivela metálica sombria + bolsa lateral
 gx_draw_part(root_mtx, 0.0f, 86.5f, 0.0f, 0, 0, 0, 12.6f, 3.2f, 8.6f, 10, 10, 15, a);
 gx_draw_part(root_mtx, 0.0f, 86.5f, 8.8f, 0, 0, 0, 3.6f, 3.6f, 0.9f, trim_r, trim_g, trim_b, a);
 gx_draw_part(root_mtx, -13.2f, 84.0f, -1.5f, 0, 0, 0, 2.5f, 4.2f, 3.5f, 15, 15, 22, a);
-// Saiote da túnica (painéis esquerdo, direito e traseiro com abertura frontal como no TP)
 gx_draw_tapered_part(root_mtx, -6.8f, 71.0f, 1.5f, -400, 0, -500, 6.4f, 7.8f, 7.6f, 9.2f, 13.0f, tunic_dark_r, tunic_dark_g, tunic_dark_b, a);
 gx_draw_tapered_part(root_mtx,  6.8f, 71.0f, 1.5f, -400, 0,  500, 6.4f, 7.8f, 7.6f, 9.2f, 13.0f, tunic_dark_r, tunic_dark_g, tunic_dark_b, a);
 gx_draw_tapered_part(root_mtx,  0.0f, 71.0f, -4.5f, 600, 0, 0, 12.2f, 4.5f, 14.5f, 5.5f, 13.0f, tunic_dark_r, tunic_dark_g, tunic_dark_b, a);
-// Correia diagonal no peito + Bainha da espada nas costas
 gx_draw_part(root_mtx, 0.0f, 106.0f, 0.0f, 0, 0, -5800, 15.8f, 2.2f, 9.9f, 10, 10, 14, a);
 gx_draw_tapered_part(root_mtx, -2.0f, 96.0f, -11.5f, 400, 0, -5400, 3.2f, 1.8f, 2.2f, 1.4f, 36.0f, 14, 14, 22, a);
 gx_draw_part(root_mtx, -2.0f, 96.0f, -13.2f, 400, 0, -5400, 3.4f, 2.0f, 0.6f, trim_r, trim_g, trim_b, a);
-// =========================================================================
-// 3. CABEÇA HYLIAN ESCULPIDA, CABELO, ORELHAS PONTUDAS E GORRO EM 4 GOMOS
-// =========================================================================
-// Pescoço
 gx_draw_part(root_mtx, 0.0f, 131.0f, 0.0f, 0, 0, 0, 5.2f, 4.5f, 5.2f, skin_r, skin_g, skin_b, a);
-// Crânio + maxilar afinado + nariz sutil
 gx_draw_tapered_part(root_mtx, 0.0f, 144.0f, 0.5f, 0, 0, 0, 10.6f, 10.8f, 8.4f, 9.2f, 10.5f, skin_r, skin_g, skin_b, a);
 gx_draw_part(root_mtx, 0.0f, 141.5f, 10.2f, -1200, 0, 0, 1.4f, 2.2f, 1.8f, skin_r, skin_g, skin_b, a);
-// Orelhas pontudas de Hylian (esquerda e direita)
 gx_draw_tapered_part(root_mtx, -11.8f, 143.5f, -0.5f, 0, -2500,  3200, 1.2f, 1.5f, 2.6f, 2.8f, 5.2f, skin_r, skin_g, skin_b, a);
 gx_draw_tapered_part(root_mtx,  11.8f, 143.5f, -0.5f, 0,  2500, -3200, 1.2f, 1.5f, 2.6f, 2.8f, 5.2f, skin_r, skin_g, skin_b, a);
-// Olhos vermelhos brilhantes + sobrancelhas anguladas
 gx_draw_part(root_mtx, -4.1f, 144.5f, 10.4f, 0, 0, -900, 2.3f, 1.3f, 0.6f, 255, 22, 22, 255);
 gx_draw_part(root_mtx,  4.1f, 144.5f, 10.4f, 0, 0,  900, 2.3f, 1.3f, 0.6f, 255, 22, 22, 255);
 gx_draw_part(root_mtx, -4.2f, 146.4f, 10.5f, 0, 0, -1400, 2.7f, 0.7f, 0.7f, 10, 10, 14, 255);
 gx_draw_part(root_mtx,  4.2f, 146.4f, 10.5f, 0, 0,  1400, 2.7f, 0.7f, 0.7f, 10, 10, 14, 255);
-// Franja e costeletas do cabelo escuro
 gx_draw_tapered_part(root_mtx, -5.8f, 149.5f, 8.8f, 1800, 0, -1800, 4.2f, 2.6f, 1.8f, 1.5f, 4.8f, 14, 14, 20, a);
 gx_draw_tapered_part(root_mtx,  5.8f, 149.5f, 8.8f, 1800, 0,  1800, 4.2f, 2.6f, 1.8f, 1.5f, 4.8f, 14, 14, 20, a);
 gx_draw_part(root_mtx, -9.6f, 142.0f, 3.8f, 0, 0, 0, 1.6f, 5.5f, 2.4f, 14, 14, 20, a);
 gx_draw_part(root_mtx,  9.6f, 142.0f, 3.8f, 0, 0, 0, 1.6f, 5.5f, 2.4f, 14, 14, 20, a);
-// Gorro do Dark Link (borda dobrada + 4 gomos cônicos articulados até a ponta)
 mDoMtx_stack_c::copy(root_mtx);
 mDoMtx_stack_c::transM(0.0f, 152.5f, -1.0f);
 mDoMtx_stack_c::ZXYrotM(-2600 + hat_sway_rx, 0, 0);
@@ -346,9 +321,6 @@ gx_draw_part(hat_base_mtx, 0.0f, 0.0f, 0.0f, 0, 0, 0, 11.4f, 2.6f, 11.8f, tunic_
 gx_draw_tapered_part(hat_base_mtx, 0.0f, 5.5f, -4.5f, -2200, 0, 0, 9.2f, 9.6f, 10.8f, 11.2f, 5.2f, tunic_r, tunic_g, tunic_b, a);
 gx_draw_tapered_part(hat_base_mtx, 0.0f, 9.0f, -15.5f, -5800 + hat_sway_rx, 0, 0, 6.4f, 6.8f, 8.8f, 9.2f, 8.5f, tunic_r, tunic_g, tunic_b, a);
 gx_draw_tapered_part(hat_base_mtx, 0.0f, 8.2f, -29.0f, -8600 + hat_sway_rx, 0, 0, 2.2f, 2.4f, 5.8f, 6.2f, 9.0f, tunic_dark_r, tunic_dark_g, tunic_dark_b, a);
-// =========================================================================
-// 4. BRAÇO ESQUERDO (CANHOTO COMO NO TP) + MASTER SWORD DETALHADA
-// =========================================================================
 s16 sword_arm_rx = is_slashing ? (s16)(-13500 + slash_progress * 28000.0f) : (s16)(-3200 - run_phase * 2400.0f);
 s16 sword_arm_ry = is_slashing ? (s16)(-9500 + slash_progress * 19000.0f) : 0;
 mDoMtx_stack_c::copy(root_mtx);
@@ -356,18 +328,15 @@ mDoMtx_stack_c::transM(18.5f, 119.0f, 0.0f);
 mDoMtx_stack_c::ZXYrotM(sword_arm_rx, sword_arm_ry, -1200);
 Mtx left_arm_mtx;
 cMtx_copy(mDoMtx_stack_c::get(), left_arm_mtx);
-// Ombreira da túnica + braço + braçadeira + luva
 gx_draw_part(left_arm_mtx, 0.0f, -2.5f, 0.0f, 0, 0, 0, 5.4f, 5.2f, 5.4f, tunic_r, tunic_g, tunic_b, a);
 gx_draw_tapered_part(left_arm_mtx, 0.0f, -15.0f, 0.0f, 0, 0, 0, 4.3f, 4.3f, 3.6f, 3.6f, 11.0f, trim_r, trim_g, trim_b, a);
 gx_draw_part(left_arm_mtx, 0.0f, -27.5f, 0.0f, 0, 0, 0, 4.1f, 5.5f, 4.1f, 14, 14, 20, a);
 gx_draw_part(left_arm_mtx, 0.0f, -35.5f, 0.0f, 0, 0, 0, 3.8f, 3.5f, 4.2f, 20, 20, 28, a);
-// Master Sword na mão esquerda
 mDoMtx_stack_c::copy(left_arm_mtx);
 mDoMtx_stack_c::transM(0.0f, -36.5f, 4.0f);
 mDoMtx_stack_c::ZXYrotM(2800, 0, 0);
 Mtx sword_mtx;
 cMtx_copy(mDoMtx_stack_c::get(), sword_mtx);
-// Pomo + empunhadura + guarda em asas + gema + lâmina com fio chanfrado
 gx_draw_part(sword_mtx, 0.0f, 0.0f, -11.0f, 0, 0, 0, 2.2f, 2.2f, 2.2f, trim_r, trim_g, trim_b, a);
 gx_draw_part(sword_mtx, 0.0f, 0.0f, -3.5f, 0, 0, 0, 1.7f, 2.1f, 6.5f, 24, 20, 42, a);
 gx_draw_part(sword_mtx, 0.0f, 0.0f, 4.5f, 0, 0, 0, 10.5f, 2.4f, 2.2f, 48, 44, 76, a);
@@ -376,9 +345,6 @@ gx_draw_part(sword_mtx,  9.5f, 0.0f, 7.2f, 0, -3200, 0, 3.2f, 2.0f, 2.8f, 48, 44
 gx_draw_part(sword_mtx, 0.0f, 0.0f, 5.2f, 0, 0, 0, 1.8f, 2.6f, 1.2f, 220, 40, 60, 255);
 gx_draw_tapered_part(sword_mtx, 0.0f, 0.0f, 36.0f, 0, 0, 0, 2.5f, 29.0f, 2.5f, 29.0f, 1.4f, 135, 45, 210, 255);
 gx_draw_tapered_part(sword_mtx, 0.0f, 0.0f, 70.0f, 0, 0, 0, 0.2f, 5.5f, 2.5f, 5.5f, 1.2f, 175, 70, 245, 255);
-// =========================================================================
-// 5. BRAÇO DIREITO + HYLIAN SHIELD DETALHADO
-// =========================================================================
 s16 shield_arm_rx = self->is_guarding ? -8200 : (s16)(-1800 + run_phase * 2400.0f);
 s16 shield_arm_ry = self->is_guarding ? -4500 : 1200;
 mDoMtx_stack_c::copy(root_mtx);
@@ -390,13 +356,11 @@ gx_draw_part(right_arm_mtx, 0.0f, -2.5f, 0.0f, 0, 0, 0, 5.4f, 5.2f, 5.4f, tunic_
 gx_draw_tapered_part(right_arm_mtx, 0.0f, -15.0f, 0.0f, 0, 0, 0, 4.3f, 4.3f, 3.6f, 3.6f, 11.0f, trim_r, trim_g, trim_b, a);
 gx_draw_part(right_arm_mtx, 0.0f, -27.5f, 0.0f, 0, 0, 0, 4.1f, 5.5f, 4.1f, 14, 14, 20, a);
 gx_draw_part(right_arm_mtx, 0.0f, -35.5f, 0.0f, 0, 0, 0, 3.8f, 3.5f, 4.2f, 20, 20, 28, a);
-// Hylian Shield sombrio preso ao antebraço direito
 mDoMtx_stack_c::copy(right_arm_mtx);
 mDoMtx_stack_c::transM(-3.8f, -26.0f, 4.5f);
 mDoMtx_stack_c::ZXYrotM(0, 6200, 0);
 Mtx shield_mtx;
 cMtx_copy(mDoMtx_stack_c::get(), shield_mtx);
-// Corpo do escudo + borda metálica + emblema central
 gx_draw_tapered_part(shield_mtx, 0.0f,  5.0f, 0.0f, 0, 0, 0, 13.5f, 1.8f, 15.2f, 1.8f, 12.0f, 22, 28, 48, 255);
 gx_draw_tapered_part(shield_mtx, 0.0f, -13.0f, 0.0f, 0, 0, 0, 15.2f, 1.8f,  3.5f, 1.8f, 11.0f, 22, 28, 48, 255);
 gx_draw_tapered_part(shield_mtx, 0.0f,  5.0f, -0.4f, 0, 0, 0, 14.8f, 1.3f, 16.5f, 1.3f, 12.6f, trim_r, trim_g, trim_b, 255);
@@ -406,11 +370,11 @@ j3dSys.reinitGX();
 GXSetNumIndStages(0);
 }
 static int clone_actor_create(void* ptr) {
-auto* self = static_cast<DarkCloneActor*>(ptr);
+DarkCloneActor* self = (DarkCloneActor*)ptr;
 fopAcM_ct(self, DarkCloneActor);
 new (&self->render_packet) DarkClonePacket();
 self->render_packet.owner = self;
-self->slot_index = static_cast(fopAcM_GetParam(self) & 0xFF);
+self->slot_index = (int)(fopAcM_GetParam(self) & 0xFF);
 self->hp = CLONE_MAX_HP;
 self->attack_timer = 0;
 self->roll_timer = 0;
@@ -451,9 +415,9 @@ return ((trig | hold) & PAD_BUTTON_LEFT) != 0;
 }
 static int get_unlocked_hidden_skills_count() {
 int count = 0;
-static const u16 skill_bits[] = {0x2904, 0x2908, 0x2910, 0x2920, 0x2940, 0x2980, 0x2A01};
-for (u16 bit : skill_bits) {
-if (dComIfGs_isEventBit(bit)) count++;
+static const u16 skill_bits[7] = {0x2904, 0x2908, 0x2910, 0x2920, 0x2940, 0x2980, 0x2A01};
+for (int i = 0; i < 7; ++i) {
+if (dComIfGs_isEventBit(skill_bits[i])) count++;
 }
 return count;
 }
@@ -470,7 +434,7 @@ if (unlocked_skills >= 7) return MOVE_GREAT_SPIN;
 return MOVE_BASIC_SLASH;
 }
 static void* collect_targets_cb(void* actor_ptr, void* data) {
-fopAc_ac_c* actor = static_cast<fopAc_ac_c*>(actor_ptr);
+fopAc_ac_c* actor = (fopAc_ac_c*)actor_ptr;
 if (!actor) return nullptr;
 daAlink_c* local_link = daAlink_getAlinkActorClass();
 if (!local_link || actor == local_link) return nullptr;
@@ -481,9 +445,9 @@ return nullptr;
 }
 float dy = std::abs(actor->current.pos.y - local_link->current.pos.y);
 if (dy > 400.0f) return nullptr;
-auto* list = static_cast<std::vector<fopAc_ac_c*>*>(data);
+std::vector<fopAc_ac_c*>* list = (std::vector<fopAc_ac_c*>*)data;
 if (fopAcM_GetGroup(actor) == fopAc_ENEMY_e) {
-fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(actor);
+fopEn_enemy_c* enemy = (fopEn_enemy_c*)actor;
 if (enemy->health > 0 && !enemy->checkDeadFlg()) {
 list->push_back(actor);
 }
@@ -492,7 +456,7 @@ return nullptr;
 return nullptr;
 }
 static int clone_actor_execute(void* ptr) {
-auto* self = static_cast<DarkCloneActor*>(ptr);
+DarkCloneActor* self = (DarkCloneActor*)ptr;
 daAlink_c* link = daAlink_getAlinkActorClass();
 if (!link || link != g_last_link_instance || fopAcM_GetRoomNo(link) != fopAcM_GetRoomNo(self) || self->hp <= 0) {
 if (self->slot_index >= 0 && self->slot_index < MAX_CLONES) {
@@ -520,7 +484,7 @@ std::vector<fopAc_ac_c*> targets;
 fopAcM_Search(collect_targets_cb, &targets);
 fopAc_ac_c* locked_actor = dComIfGp_getAttention()->LockonTarget(0);
 if (locked_actor && locked_actor != link && fopAcM_GetGroup(locked_actor) == fopAc_ENEMY_e) {
-fopEn_enemy_c* locked_enemy = static_cast<fopEn_enemy_c*>(locked_actor);
+fopEn_enemy_c* locked_enemy = (fopEn_enemy_c*)locked_actor;
 if (!locked_enemy->checkDeadFlg() && std::find(targets.begin(), targets.end(), locked_actor) == targets.end()) {
 targets.push_back(locked_actor);
 }
@@ -539,7 +503,7 @@ float dist = std::sqrt(dx * dx + dz * dz);
 self->shape_angle.y = cM_atan2s(dx, dz);
 self->current.angle.y = self->shape_angle.y;
 if (fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
-fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
+fopEn_enemy_c* enemy = (fopEn_enemy_c*)target;
 float dist_to_link = fopAcM_searchActorDistanceXZ(link, target);
 if (dist < dist_to_link) {
 enemy->attention_info.position = self->current.pos;
@@ -569,7 +533,7 @@ self->is_guarding = true;
 self->guard_timer = CLONE_GUARD_DURATION;
 }
 if (self->attack_timer == CLONE_ATTACK_COOLDOWN - 6 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
-fopEn_enemy_c* enemy = static_cast<fopEn_enemy_c*>(target);
+fopEn_enemy_c* enemy = (fopEn_enemy_c*)target;
 if (!enemy->checkDeadFlg()) {
 if (self->current_move == MOVE_SHIELD_BASH) {
 enemy->onDownFlg();
@@ -635,7 +599,7 @@ self->attention_info.position = self->current.pos;
 return 1;
 }
 static int clone_actor_draw(void* ptr) {
-auto* self = static_cast<DarkCloneActor*>(ptr);
+DarkCloneActor* self = (DarkCloneActor*)ptr;
 j3dSys.getDrawBuffer(1)->entryImm(&self->render_packet, 0x7F);
 return 1;
 }
@@ -660,7 +624,7 @@ link->current.pos.y,
 link->current.pos.z + (side_sign * side_dist * cM_scos(side_angle)) + (back_dist * cM_scos(link->shape_angle.y))
 };
 ActorSpawnParams params{};
-params.parameters = static_cast<uint32_t>(slot);
+params.parameters = (uint32_t)slot;
 params.argument = 0;
 params.room_num = fopAcM_GetRoomNo(link);
 params.position.x = spawn_pos.x;
@@ -682,7 +646,7 @@ extern "C" {
 MOD_EXPORT ModResult mod_initialize(ModError*) {
 if (svc_actor) {
 ActorProfileDesc desc{};
-std::memcpy(const_cast<char*>(desc.name), "DkClone", 8);
+std::memcpy((char*)desc.name, "DkClone", 8);
 desc.priority_group = 7;
 desc.process_size = sizeof(DarkCloneActor);
 desc.draw_priority = fpcDwPi_ALINK_e;
