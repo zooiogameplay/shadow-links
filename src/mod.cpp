@@ -369,46 +369,10 @@ static int clone_actor_execute(void* ptr) {
     return 1;
 }
 
-static void draw_dark_link_full_body(daAlink_c* link, DarkCloneActor* self) {
-    if (!link || !link->mpLinkModel) return;
-
-    // Configura iluminação sombria (Dark Link) no tevStr do clone
-    self->tevStr.AmbCol.r = 12;
-    self->tevStr.AmbCol.g = 12;
-    self->tevStr.AmbCol.b = 18;
-    self->tevStr.AmbCol.a = 255;
-    self->tevStr.TevColor.r = -90;
-    self->tevStr.TevColor.g = -90;
-    self->tevStr.TevColor.b = -75;
-    self->tevStr.TevColor.a = 255;
-    self->tevStr.TevKColor.r = 25;
-    self->tevStr.TevKColor.g = 25;
-    self->tevStr.TevKColor.b = 35;
-    self->tevStr.TevKColor.a = 255;
-
-    // Salva a matriz original do Link do jogador
-    Mtx saved_link_mtx;
-    MTXCopy(link->mpLinkModel->getBaseTRMtx(), saved_link_mtx);
-
-    // Desenha o corpo completo do Link na posição/rotação do clone
-    link->mpLinkModel->setBaseTRMtx(self->actor_mtx);
-    link->mpLinkModel->calc();
-    g_env_light.setLightTevColorType_MAJI(link->mpLinkModel, &self->tevStr);
-    mDoExt_modelUpdateDL(link->mpLinkModel);
-
-    // Restaura a matriz do Link do jogador imediatamente
-    link->mpLinkModel->setBaseTRMtx(saved_link_mtx);
-    link->mpLinkModel->calc();
-}
-
 static int clone_actor_draw(void* ptr) {
     auto* self = static_cast<DarkCloneActor*>(ptr);
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link || self->hp <= 0) return 1;
-
-    cXyz shadow_pos = self->current.pos;
-    shadow_pos.y += 2.0f;
-    dComIfGd_setSimpleShadow(&shadow_pos, self->current.pos.y, 60.0f, link->mLinkAcch.m_gnd, 0, 1.0f, dDlst_shadowControl_c::getSimpleTex());
 
     bool is_hurt_flash = (self->hurt_cooldown > 18);
     if (is_hurt_flash && (self->hurt_cooldown % 2 == 0)) {
@@ -437,33 +401,36 @@ static int clone_actor_draw(void* ptr) {
         forward_lunge = -35.0f;
     } else if (self->stunned_timer > 0) {
         wobble_z = (s16)(std::sin(self->anim_tick * 0.65f) * 3200.0f);
-render_angle += (s16)(std::cos(self->anim_tick * 0.45f) * 2200.0f);
-} else if (self->roll_timer > 0) {
-float progress = 1.0f - ((float)self->roll_timer / (float)CLONE_ROLL_DURATION);
-y_offset = 22.0f * std::sin(progress * 3.14159f);
-render_angle += (s16)(progress * 65535.0f);
-} else if (is_slashing) {
-forward_lunge = 35.0f * std::sin(slash_progress * 3.14159f);
-if (self->current_move == MOVE_GREAT_SPIN) {
-render_angle += (s16)(slash_progress * 65535.0f);
-} else if (self->current_move == MOVE_HELM_SPLITTER) {
-y_offset = 55.0f * std::sin(slash_progress * 3.14159f);
-}
-} else if (self->is_moving) {
-y_offset = std::abs(std::sin(self->anim_tick * 0.35f)) * 9.0f;
-}
-float rx = self->current.pos.x + forward_lunge * cM_ssin(self->shape_angle.y);
-float rz = self->current.pos.z + forward_lunge * cM_scos(self->shape_angle.y);
-mDoMtx_stack_c::transS(rx, self->current.pos.y + y_offset, rz);
-mDoMtx_stack_c::YrotM(render_angle);
-if (pitch_x != 0) mDoMtx_stack_c::XrotM(pitch_x);
-if (wobble_z != 0) mDoMtx_stack_c::ZrotM(wobble_z);
-MTXCopy(mDoMtx_stack_c::get(), self->actor_mtx);
-draw_dark_link_full_body(link, self);
-if (self->sword_mdl) {
-mDoMtx_stack_c::copy(self->actor_mtx);
-if (is_slashing && self->current_move != MOVE_SHIELD_BASH) {
-s16 swing_yaw = (s16)((0.5f - slash_progress) * 24000.0f);
+        render_angle += (s16)(std::cos(self->anim_tick * 0.45f) * 2200.0f);
+    } else if (self->roll_timer > 0) {
+        float progress = 1.0f - ((float)self->roll_timer / (float)CLONE_ROLL_DURATION);
+        y_offset = 22.0f * std::sin(progress * 3.14159f);
+        render_angle += (s16)(progress * 65535.0f);
+    } else if (is_slashing) {
+        forward_lunge = 35.0f * std::sin(slash_progress * 3.14159f);
+        if (self->current_move == MOVE_GREAT_SPIN) {
+            render_angle += (s16)(slash_progress * 65535.0f);
+        } else if (self->current_move == MOVE_HELM_SPLITTER) {
+            y_offset = 55.0f * std::sin(slash_progress * 3.14159f);
+        }
+    } else if (self->is_moving) {
+        y_offset = std::abs(std::sin(self->anim_tick * 0.35f)) * 9.0f;
+    }
+
+    float rx = self->current.pos.x + forward_lunge * cM_ssin(self->shape_angle.y);
+    float rz = self->current.pos.z + forward_lunge * cM_scos(self->shape_angle.y);
+
+    mDoMtx_stack_c::transS(rx, self->current.pos.y + y_offset, rz);
+    mDoMtx_stack_c::YrotM(render_angle);
+    if (pitch_x != 0) mDoMtx_stack_c::XrotM(pitch_x);
+    if (wobble_z != 0) mDoMtx_stack_c::ZrotM(wobble_z);
+
+    MTXCopy(mDoMtx_stack_c::get(), self->actor_mtx);
+
+    if (self->sword_mdl) {
+        mDoMtx_stack_c::copy(self->actor_mtx);
+        if (is_slashing && self->current_move != MOVE_SHIELD_BASH) {
+            s16 swing_yaw = (s16)((0.5f - slash_progress) * 24000.0f);
 mDoMtx_stack_c::YrotM(swing_yaw);
 mDoMtx_stack_c::transM(-10.0f, 75.0f, 55.0f);
 mDoMtx_stack_c::XrotM(0x4000);
@@ -579,8 +546,7 @@ mods::log::error("Falha ao registrar DarkCloneActor no ActorService");
 return MOD_ERROR;
 }
 }
-if (mods::hook::add_post<LinkExecute>(on_link_execute_post) != MOD_OK) {
-
+if (mods::hook::add_post(on_link_execute_post) != MOD_OK) {
 mods::log::error("Falha ao registrar hook post em daAlink_c::execute");
 return MOD_ERROR;
 }
