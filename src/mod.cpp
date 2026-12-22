@@ -47,6 +47,8 @@ enum CloneMoveType {
 };
 
 struct DarkCloneActor : public fopAc_ac_c {
+    request_of_phase_process_class arc_phase;
+    bool arc_loaded;
     int slot_index;
     int hp;
     int attack_timer;
@@ -61,6 +63,7 @@ struct DarkCloneActor : public fopAc_ac_c {
     CloneMoveType current_move;
     Mtx actor_mtx;
 
+    mDoExt_McaMorfSO* body_morf;
     J3DModel* sword_mdl;
     J3DModel* sheath_mdl;
     J3DModel* shield_mdl;
@@ -91,6 +94,16 @@ static int clone_solid_heap_cb(fopAc_ac_c* base_actor) {
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link) return 0;
 
+    if (self->arc_loaded) {
+        auto* mdl_data = static_cast<J3DModelData*>(dComIfG_getObjectRes("E_S1", 0x15));
+        auto* anm_data = static_cast<J3DAnmTransform*>(dComIfG_getObjectRes("E_S1", 0x12));
+        if (mdl_data) {
+            self->body_morf = new mDoExt_McaMorfSO(
+                mdl_data, nullptr, nullptr, anm_data, 2, 1.0f, 0, -1, nullptr, 0x80000, 0x11000084
+            );
+        }
+    }
+
     if (link->mSwordModel && link->mSwordModel->getModelData()) {
         self->sword_mdl = mDoExt_J3DModel__create(link->mSwordModel->getModelData(), 0x80000, 0x11000084);
     }
@@ -108,6 +121,12 @@ static int clone_actor_create(void* ptr) {
     auto* self = static_cast<DarkCloneActor*>(ptr);
     fopAcM_ct(self, DarkCloneActor);
 
+    int phase_state = dComIfG_resLoad(&self->arc_phase, "E_S1");
+    if (phase_state == cPhs_INIT_e || phase_state == cPhs_LOADING_e) {
+        return phase_state;
+    }
+    self->arc_loaded = (phase_state == cPhs_COMPLEATE_e);
+
     self->slot_index = static_cast<int>(fopAcM_GetParam(self) & 0xFF);
     self->hp = CLONE_MAX_HP;
     self->attack_timer = 0;
@@ -121,17 +140,18 @@ static int clone_actor_create(void* ptr) {
     self->is_moving = false;
     self->current_move = MOVE_BASIC_SLASH;
 
+    self->body_morf = nullptr;
     self->sword_mdl = nullptr;
     self->sheath_mdl = nullptr;
     self->shield_mdl = nullptr;
 
-    if (!fopAcM_entrySolidHeap(self, clone_solid_heap_cb, 0x80000)) {
+    if (!fopAcM_entrySolidHeap(self, clone_solid_heap_cb, 0x200000)) {
         return cPhs_ERROR_e;
     }
 
     fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
     fopAcM_setCullSizeBox(self, -500.0f, -200.0f, -500.0f, 500.0f, 500.0f, 500.0f);
-    fopAcM_setCullSizeFar(self, 50.0f);
+    fopAcM_setCullSizeFar(self, 10000.0f);
 
     mDoMtx_stack_c::transS(self->current.pos.x, self->current.pos.y, self->current.pos.z);
     mDoMtx_stack_c::YrotM(self->shape_angle.y);
@@ -145,7 +165,12 @@ static int clone_actor_is_delete(void*) {
     return 1;
 }
 
-static int clone_actor_delete(void*) {
+static int clone_actor_delete(void* ptr) {
+    auto* self = static_cast<DarkCloneActor*>(ptr);
+    if (self->arc_loaded) {
+        dComIfG_resDelete(&self->arc_phase, "E_S1");
+        self->arc_loaded = false;
+    }
     return 1;
 }
 
@@ -222,6 +247,7 @@ static int clone_actor_execute(void* ptr) {
     }
 
     fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
+    fopAcM_setCullSizeFar(self, 10000.0f);
 
     self->anim_tick++;
     if (self->attack_timer > 0)  self->attack_timer--;
@@ -236,16 +262,8 @@ static int clone_actor_execute(void* ptr) {
     self->is_moving = false;
     self->current.pos.y = link->current.pos.y;
 
-    // Aura sombria contínua no tronco e cabeça do clone (partículas nativas do Always.arc)
-    if (self->anim_tick % 2 == 0) {
-        cXyz aura_torso = self->current.pos;
-        aura_torso.y += 85.0f;
-        cXyz aura_head = self->current.pos;
-        aura_head.y += 130.0f;
-        csXyz part_ang(0, self->shape_angle.y, 0);
-        cXyz part_scale(1.1f, 1.4f, 1.1f);
-        dComIfGp_particle_set(0x0046, &aura_torso, &part_ang, &part_scale);
-        dComIfGp_particle_set(0x0046, &aura_head, &part_ang, &part_scale);
+    if (self->body_morf) {
+        self->body_morf->play(0, 0);
     }
 
     if (self->stunned_timer > 0) {
@@ -439,15 +457,25 @@ static int clone_actor_draw(void* ptr) {
             y_offset = 55.0f * std::sin(slash_progress * 3.14159f);
         }
     } else if (self->is_moving) {
-y_offset = std::abs(std::sin(self->anim_tick * 0.35f)) * 9.0f;
-}
-float rx = self->current.pos.x + forward_lunge * cM_ssin(self->shape_angle.y);
-float rz = self->current.pos.z + forward_lunge * cM_scos(self->shape_angle.y);
-mDoMtx_stack_c::transS(rx, self->current.pos.y + y_offset, rz);
-mDoMtx_stack_c::YrotM(render_angle);
-if (pitch_x != 0) mDoMtx_stack_c::XrotM(pitch_x);
-if (wobble_z != 0) mDoMtx_stack_c::ZrotM(wobble_z);
+        y_offset = std::abs(std::sin(self->anim_tick * 0.35f)) * 9.0f;
+    }
+
+    float rx = self->current.pos.x + forward_lunge * cM_ssin(self->shape_angle.y);
+    float rz = self->current.pos.z + forward_lunge * cM_scos(self->shape_angle.y);
+
+    mDoMtx_stack_c::transS(rx, self->current.pos.y + y_offset, rz);
+    mDoMtx_stack_c::YrotM(render_angle);
+    if (pitch_x != 0) mDoMtx_stack_c::XrotM(pitch_x);
+    if (wobble_z != 0) mDoMtx_stack_c::ZrotM(wobble_z);
+
 MTXCopy(mDoMtx_stack_c::get(), self->actor_mtx);
+if (self->body_morf && self->body_morf->getModel()) {
+J3DModel* body = self->body_morf->getModel();
+body->setBaseTRMtx(self->actor_mtx);
+self->body_morf->modelCalc();
+g_env_light.setLightTevColorType_MAJI(body, &self->tevStr);
+self->body_morf->entryDL();
+}
 if (self->sword_mdl) {
 mDoMtx_stack_c::copy(self->actor_mtx);
 if (is_slashing && self->current_move != MOVE_SHIELD_BASH) {
