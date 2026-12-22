@@ -38,12 +38,11 @@ static constexpr int CLONE_ROLL_DURATION = 15;
 static constexpr int CLONE_GUARD_DURATION = 22;
 static constexpr int CLONE_STUN_DURATION = 40;
 
-// Índices padrão de juntas (bones) e recursos do DkLink.arc
-static constexpr u16 RES_INDEX_LINK_BMD = 0x0003;      // Modelo principal do Dark Link
-static constexpr u16 RES_INDEX_MASTER_SWORD = 0x000E;  // Modelo da Master Sword
-static constexpr u16 RES_INDEX_HYLIAN_SHIELD = 0x0013; // Modelo do Hylian Shield
-static constexpr u16 JOINT_HAND_LEFT = 16;             // Mão esquerda (Espada)
-static constexpr u16 JOINT_HAND_RIGHT = 24;            // Mão direita (Escudo)
+static constexpr u16 RES_INDEX_LINK_BMD = 0x0003;
+static constexpr u16 RES_INDEX_MASTER_SWORD = 0x000E;
+static constexpr u16 RES_INDEX_HYLIAN_SHIELD = 0x0013;
+static constexpr u16 JOINT_HAND_LEFT = 16;
+static constexpr u16 JOINT_HAND_RIGHT = 24;
 
 enum CloneMoveType {
     MOVE_BASIC_SLASH = 0,
@@ -97,7 +96,7 @@ static int clone_actor_create_heap(fopAc_ac_c* actor_ptr) {
 
     J3DModelData* body_data = static_cast<J3DModelData*>(dComIfG_getObjectRes("DkLink", RES_INDEX_LINK_BMD));
     if (!body_data) {
-        mods::log::error("Falha ao ler modelo principal dentro de DkLink.arc");
+        mods::log::error("DkClone: Falha ao ler modelo principal dentro de DkLink.arc");
         return 0;
     }
 
@@ -137,6 +136,9 @@ static int clone_actor_create(void* ptr) {
 
     int phase_state = dComIfG_resLoad(&self->res_phase, "DkLink");
     if (phase_state != cPhs_COMPLEATE_e) {
+        if (phase_state == cPhs_ERROR_e) {
+            mods::log::error("DkClone: DkLink.arc nao encontrado em res/Object/DkLink.arc");
+        }
         return phase_state;
     }
 
@@ -147,6 +149,7 @@ static int clone_actor_create(void* ptr) {
     self->current_bck_idx = -1;
 
     if (!fopAcM_entrySolidHeap(self, clone_actor_create_heap, 0x18000)) {
+        mods::log::error("DkClone: Falha ao alocar SolidHeap para o clone");
         return cPhs_ERROR_e;
     }
 
@@ -168,6 +171,7 @@ static int clone_actor_create(void* ptr) {
     fopAcM_setCullSizeBox(self, -500.0f, -200.0f, -500.0f, 500.0f, 500.0f, 500.0f);
     fopAcM_setCullSizeFar(self, 10000.0f);
 
+    mods::log::info("DkClone: Clone invocado com sucesso no slot {}", self->slot_index);
     return cPhs_COMPLEATE_e;
 }
 
@@ -191,12 +195,11 @@ static int get_link_exact_sword_damage() {
     return 1;
 }
 
+// Responde exclusivamente ao D-Pad Esquerdo
 static bool is_summon_button_pressed() {
     u32 trig = mDoCPd_c::getTrig(0);
     u32 hold = mDoCPd_c::getHold(0);
-    bool dpad_down = ((trig | hold) & PAD_BUTTON_DOWN) != 0;
-    bool c_stick_down = mDoCPd_c::getSubStickY(0) < -0.65f;
-    return dpad_down || c_stick_down;
+    return ((trig | hold) & PAD_BUTTON_LEFT) != 0;
 }
 
 static int get_unlocked_hidden_skills_count() {
@@ -303,7 +306,7 @@ static void update_clone_matrices(DarkCloneActor* self) {
     mDoMtx_stack_c::scaleM(CLONE_SCALE, CLONE_SCALE, CLONE_SCALE);
 
     body->setBaseTRMtx(mDoMtx_stack_c::get());
-    self->model_morf->play(0, dComIfGp_getReverb(fopAcM_GetRoomNo(self)));
+self->model_morf->play(0, dComIfGp_getReverb(fopAcM_GetRoomNo(self)));
 self->model_morf->modelCalc();
 if (self->sword_model) {
 MtxP left_hand_mtx = body->getAnmMtx(JOINT_HAND_LEFT);
