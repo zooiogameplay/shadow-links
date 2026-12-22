@@ -768,7 +768,6 @@ self->current.pos.y = resolve_ground_height(self->current.pos, self->current.pos
     self->at_sph.SetStts(&self->cc_stts);
     self->tg_sph.Set(s_tg_sph_src);
     self->tg_sph.SetStts(&self->cc_stts);
-    self->tg_sph.SetTgNoHitMark(1);   // <--- APAGUE APENAS ESTA LINHA (linha 771)
 
     fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
 return cPhs_COMPLEATE_e;
