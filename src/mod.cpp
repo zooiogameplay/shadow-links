@@ -94,7 +94,6 @@ static int clone_actor_create_heap(fopAc_ac_c* actor_ptr) {
         return 0;
     }
 
-    // Usa diretamente o J3DModelData já carregado e validado do Link
     J3DModelData* body_data = link->mpLinkModel->getModelData();
     if (!body_data) {
         return 0;
@@ -117,13 +116,17 @@ static int clone_actor_create_heap(fopAc_ac_c* actor_ptr) {
         return 0;
     }
 
-    // Clona a malha da espada equipada (Master Sword) e do escudo (Hylian Shield)
     if (link->mpSwMModel && link->mpSwMModel->getModelData()) {
         self->sword_model = mDoExt_J3DModel__create(link->mpSwMModel->getModelData(), 0x80000, 0x11000084);
     }
 
-    if (link->mpShieldModel && link->mpShieldModel->getModelData()) {
-        self->shield_model = mDoExt_J3DModel__create(link->mpShieldModel->getModelData(), 0x80000, 0x11000084);
+    // Busca o modelo do Hylian Shield já carregado em memória pelo Link
+    J3DModelData* shield_data = static_cast<J3DModelData*>(dComIfG_getObjectRes("Al_ShH", 3));
+    if (!shield_data) {
+        shield_data = static_cast<J3DModelData*>(dComIfG_getObjectRes("Al_ShW", 3));
+    }
+    if (shield_data) {
+        self->shield_model = mDoExt_J3DModel__create(shield_data, 0x80000, 0x11000084);
     }
 
     return 1;
@@ -289,7 +292,6 @@ static void update_clone_matrices(DarkCloneActor* self, daAlink_c* link) {
 
     body->setBaseTRMtx(mDoMtx_stack_c::get());
 
-    // Copia as transformações de junta (ossos) do Link para manter postura natural
     if (link && link->mpLinkModel) {
         J3DModelData* data = body->getModelData();
         u16 joint_num = data->getJointNum();
@@ -310,8 +312,7 @@ static void update_clone_matrices(DarkCloneActor* self, daAlink_c* link) {
         self->shield_model->calc();
     }
 
-// Brilho vermelho nos olhos do Dark Link
-if (self->anim_tick % 2 == 0) {
+    if (self->anim_tick % 2 == 0) {
 float fwd_x = cM_ssin(render_angle);
 float fwd_z = cM_scos(render_angle);
 float right_x = cM_scos(render_angle);
@@ -486,7 +487,6 @@ if (!self->model_morf) return 1;
 J3DModel* body = self->model_morf->getModel();
 if (!body) return 1;
 g_env_light.settingTevStruct(0, &self->current.pos, &self->tevStr);
-// Aplica tonalidade sombria (Dark Link) sem alterar o Link original
 self->tevStr.AmbCol.r = 10;
 self->tevStr.AmbCol.g = 10;
 self->tevStr.AmbCol.b = 14;
