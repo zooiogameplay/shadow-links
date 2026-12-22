@@ -61,7 +61,6 @@ struct DarkCloneActor : public fopAc_ac_c {
     CloneMoveType current_move;
     Mtx actor_mtx;
 
-    J3DModel* body_mdl;
     J3DModel* sword_mdl;
     J3DModel* sheath_mdl;
     J3DModel* shield_mdl;
@@ -92,9 +91,6 @@ static int clone_solid_heap_cb(fopAc_ac_c* base_actor) {
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link) return 0;
 
-    if (link->mpLinkModel && link->mpLinkModel->getModelData()) {
-        self->body_mdl = mDoExt_J3DModel__create(link->mpLinkModel->getModelData(), 0x80000, 0x11000084);
-    }
     if (link->mSwordModel && link->mSwordModel->getModelData()) {
         self->sword_mdl = mDoExt_J3DModel__create(link->mSwordModel->getModelData(), 0x80000, 0x11000084);
     }
@@ -125,12 +121,11 @@ static int clone_actor_create(void* ptr) {
     self->is_moving = false;
     self->current_move = MOVE_BASIC_SLASH;
 
-    self->body_mdl = nullptr;
     self->sword_mdl = nullptr;
     self->sheath_mdl = nullptr;
     self->shield_mdl = nullptr;
 
-    if (!fopAcM_entrySolidHeap(self, clone_solid_heap_cb, 0x180000)) {
+    if (!fopAcM_entrySolidHeap(self, clone_solid_heap_cb, 0x80000)) {
         return cPhs_ERROR_e;
     }
 
@@ -218,7 +213,7 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
 static int clone_actor_execute(void* ptr) {
     auto* self = static_cast<DarkCloneActor*>(ptr);
     daAlink_c* link = daAlink_getAlinkActorClass();
-    if (!link || link != g_last_link_instance || self->hp <= 0) {
+    if (!link || link != g_last_link_instance || fopAcM_GetRoomNo(link) != fopAcM_GetRoomNo(self) || self->hp <= 0) {
         if (self->slot_index >= 0 && self->slot_index < MAX_CLONES) {
             g_clone_ids[ self->slot_index ] = 0;
         }
@@ -240,6 +235,18 @@ static int clone_actor_execute(void* ptr) {
 
     self->is_moving = false;
     self->current.pos.y = link->current.pos.y;
+
+    // Aura sombria contínua no tronco e cabeça do clone (partículas nativas do Always.arc)
+    if (self->anim_tick % 2 == 0) {
+        cXyz aura_torso = self->current.pos;
+        aura_torso.y += 85.0f;
+        cXyz aura_head = self->current.pos;
+        aura_head.y += 130.0f;
+        csXyz part_ang(0, self->shape_angle.y, 0);
+        cXyz part_scale(1.1f, 1.4f, 1.1f);
+        dComIfGp_particle_set(0x0046, &aura_torso, &part_ang, &part_scale);
+        dComIfGp_particle_set(0x0046, &aura_head, &part_ang, &part_scale);
+    }
 
     if (self->stunned_timer > 0) {
         self->stunned_timer--;
@@ -387,26 +394,10 @@ static int clone_actor_execute(void* ptr) {
     return 1;
 }
 
-static void sync_clone_skeleton_from_link(J3DModel* dst_mdl, J3DModel* src_mdl, MtxP clone_root_mtx, MtxP link_root_mtx) {
-    if (!dst_mdl || !src_mdl) return;
-
-    Mtx inv_link_root;
-    MTXInverse(link_root_mtx, inv_link_root);
-
-    u16 joint_count = dst_mdl->getModelData()->getJointNum();
-    for (u16 j = 0; j < joint_count; ++j) {
-        Mtx local_joint;
-        Mtx world_joint;
-        MTXConcat(inv_link_root, src_mdl->getAnmMtx(j), local_joint);
-        MTXConcat(clone_root_mtx, local_joint, world_joint);
-        dst_mdl->setAnmMtx(j, world_joint);
-    }
-}
-
 static int clone_actor_draw(void* ptr) {
     auto* self = static_cast<DarkCloneActor*>(ptr);
     daAlink_c* link = daAlink_getAlinkActorClass();
-    if (!link || link != g_last_link_instance || self->hp <= 0) return 1;
+    if (!link || link != g_last_link_instance || fopAcM_GetRoomNo(link) != fopAcM_GetRoomNo(self) || self->hp <= 0) return 1;
 
     bool is_hurt_flash = (self->hurt_cooldown > 18);
     if (is_hurt_flash && (self->hurt_cooldown % 2 == 0)) {
@@ -414,13 +405,6 @@ static int clone_actor_draw(void* ptr) {
     }
 
     g_env_light.settingTevStruct(0, &self->current.pos, &self->tevStr);
-
-    self->tevStr.AmbCol.r = 12;
-    self->tevStr.AmbCol.g = 12;
-    self->tevStr.AmbCol.b = 18;
-    self->tevStr.TevColor.r = -80;
-    self->tevStr.TevColor.g = -80;
-    self->tevStr.TevColor.b = -65;
 
     s16 render_angle = self->shape_angle.y;
     s16 wobble_z = 0;
@@ -452,9 +436,9 @@ static int clone_actor_draw(void* ptr) {
         if (self->current_move == MOVE_GREAT_SPIN) {
             render_angle += (s16)(slash_progress * 65535.0f);
         } else if (self->current_move == MOVE_HELM_SPLITTER) {
-y_offset = 55.0f * std::sin(slash_progress * 3.14159f);
-}
-} else if (self->is_moving) {
+            y_offset = 55.0f * std::sin(slash_progress * 3.14159f);
+        }
+    } else if (self->is_moving) {
 y_offset = std::abs(std::sin(self->anim_tick * 0.35f)) * 9.0f;
 }
 float rx = self->current.pos.x + forward_lunge * cM_ssin(self->shape_angle.y);
@@ -464,13 +448,6 @@ mDoMtx_stack_c::YrotM(render_angle);
 if (pitch_x != 0) mDoMtx_stack_c::XrotM(pitch_x);
 if (wobble_z != 0) mDoMtx_stack_c::ZrotM(wobble_z);
 MTXCopy(mDoMtx_stack_c::get(), self->actor_mtx);
-dComIfGd_setList();
-if (self->body_mdl && link->mpLinkModel) {
-self->body_mdl->setBaseTRMtx(self->actor_mtx);
-sync_clone_skeleton_from_link(self->body_mdl, link->mpLinkModel, self->actor_mtx, link->mpLinkModel->getBaseTRMtx());
-g_env_light.setLightTevColorType_MAJI(self->body_mdl, &self->tevStr);
-mDoExt_modelUpdateDL(self->body_mdl);
-}
 if (self->sword_mdl) {
 mDoMtx_stack_c::copy(self->actor_mtx);
 if (is_slashing && self->current_move != MOVE_SHIELD_BASH) {
