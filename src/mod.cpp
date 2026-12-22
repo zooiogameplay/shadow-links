@@ -36,7 +36,7 @@ static constexpr float CLONE_ROLL_SPEED = 26.5f;
 static constexpr float CLONE_ROLL_DIST = 310.0f;
 static constexpr float CLONE_ATTACK_RANGE = 165.0f;
 static constexpr float CLONE_STOP_DIST = 128.0f;
-static constexpr int CLONE_ATTACK_COOLDOWN = 30;
+static constexpr int CLONE_ATTACK_COOLDOWN = 32;
 static constexpr int CLONE_ROLL_DURATION = 16;
 static constexpr int CLONE_GUARD_DURATION = 22;
 static constexpr int CLONE_STUN_DURATION = 40;
@@ -45,6 +45,7 @@ enum CloneMoveType {
     MOVE_BASIC_SLASH = 0,
     MOVE_SHIELD_BASH,
     MOVE_HELM_SPLITTER,
+    MOVE_JUMP_STRIKE,
     MOVE_MORTAL_DRAW,
     MOVE_GREAT_SPIN
 };
@@ -116,13 +117,13 @@ static const dCcD_SrcSph s_at_sph_src = {
 
 static const dCcD_SrcSph s_tg_sph_src = {
     {
-        {0x0, {{0x0, 0x0, 0x0}, {0xD8FBFDFF, 0x3}, 0x75}},
+        {0x0, {{0x0, 0x0, 0x0}, {0xD8FBFDFF, 0x3}, 0x71}},
         {dCcD_SE_NONE, 0x0, 0x0, 0x0, 0x0},
-        {dCcD_SE_METAL, 0x0, 0x0, 0x0, 0x0},
+        {dCcD_SE_NONE, 0x0, 0x0, 0x0, 0x0},
         {0x0},
     },
     {
-        {{0.0f, 0.0f, 0.0f}, 45.0f}
+        {{0.0f, 0.0f, 0.0f}, 42.0f}
     }
 };
 
@@ -136,6 +137,16 @@ static void clear_all_active_clones() {
             g_clone_ids[i] = 0;
         }
     }
+}
+
+static bool is_actor_one_of_our_clones(fopAc_ac_c* actor) {
+    if (!actor) return false;
+    for (int i = 0; i < MAX_CLONES; ++i) {
+        if (g_clone_ids[i] != 0 && fopAcM_SearchByID(g_clone_ids[i]) == actor) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static float smooth_step(float t) {
@@ -229,8 +240,6 @@ static void gx_draw_part(
 ) {
     gx_draw_tapered_part(parent_mtx, ox, oy, oz, rx, ry, rz, hx, hz, hx, hz, hy, r, g, b, a);
 }
-
-// Superfície curva de 24 lados com 3 anéis de contorno orgânico (sem quinas quadradas)
 static void gx_draw_sculpted_limb(
     MtxP parent_mtx,
     float ox, float oy, float oz,
@@ -250,7 +259,7 @@ static void gx_draw_sculpted_limb(
     cMtx_concat(j3dSys.getViewMtx(), mDoMtx_stack_c::get(), mv);
     GXLoadPosMtxImm(mv, GX_PNMTX0);
 
-    static constexpr int SIDES = 24;
+    static constexpr int SIDES = 14;
     static constexpr float STEP = 6.2831853f / (float)SIDES;
 
     for (int i = 0; i < SIDES; ++i) {
@@ -303,7 +312,6 @@ static void gx_draw_sculpted_limb(
     GXEnd();
 }
 
-// Esfera/Elipsoide suave de 24 lados (para cabeça, ombros, joelhos e articulações orgânicas)
 static void gx_draw_ellipsoid(
     MtxP parent_mtx,
     float ox, float oy, float oz,
@@ -320,117 +328,166 @@ static void gx_draw_ellipsoid(
     cMtx_concat(j3dSys.getViewMtx(), mDoMtx_stack_c::get(), mv);
     GXLoadPosMtxImm(mv, GX_PNMTX0);
 
-static constexpr int STACKS = 10;
-static constexpr int SLICES = 20;
-for (int st = 0; st < STACKS; ++st) {
-float phi0 = -1.5707963f + 3.1415926f * ((float)st / (float)STACKS);
-float phi1 = -1.5707963f + 3.1415926f * ((float)(st + 1) / (float)STACKS);
-float y0 = std::sin(phi0) * rad_y;
-float y1 = std::sin(phi1) * rad_y;
-float cphi0 = std::cos(phi0);
-float cphi1 = std::cos(phi1);
-for (int sl = 0; sl < SLICES; ++sl) {
-float th0 = 6.2831853f * ((float)sl / (float)SLICES);
-float th1 = 6.2831853f * ((float)(sl + 1) / (float)SLICES);
-float thm = 0.5f * (th0 + th1);
-int shade = (int)(std::cos(thm) * cphi1 * 8.0f + std::sin(phi1) * 6.0f);
-GXSetChanMatColor(GX_COLOR0A0, GXColor{clamp_u8(r + shade), clamp_u8(g + shade), clamp_u8(b + shade + 2), a});
-GXBegin(GX_QUADS, GX_VTXFMT0, 4);
-GXPosition3f32(std::sin(th0) * cphi1 * rad_x, y1, std::cos(th0) * cphi1 * rad_z);
-GXPosition3f32(std::sin(th1) * cphi1 * rad_x, y1, std::cos(th1) * cphi1 * rad_z);
-GXPosition3f32(std::sin(th1) * cphi0 * rad_x, y0, std::cos(th1) * cphi0 * rad_z);
-GXPosition3f32(std::sin(th0) * cphi0 * rad_x, y0, std::cos(th0) * cphi0 * rad_z);
-GXEnd();
+    static constexpr int STACKS = 6;
+    static constexpr int SLICES = 12;
+
+    for (int st = 0; st < STACKS; ++st) {
+        float phi0 = -1.5707963f + 3.1415926f * ((float)st / (float)STACKS);
+        float phi1 = -1.5707963f + 3.1415926f * ((float)(st + 1) / (float)STACKS);
+        float y0 = std::sin(phi0) * rad_y;
+        float y1 = std::sin(phi1) * rad_y;
+        float cphi0 = std::cos(phi0);
+        float cphi1 = std::cos(phi1);
+
+        for (int sl = 0; sl < SLICES; ++sl) {
+            float th0 = 6.2831853f * ((float)sl / (float)SLICES);
+            float th1 = 6.2831853f * ((float)(sl + 1) / (float)SLICES);
+            float thm = 0.5f * (th0 + th1);
+
+            int shade = (int)(std::cos(thm) * cphi1 * 8.0f + std::sin(phi1) * 6.0f);
+            GXSetChanMatColor(GX_COLOR0A0, GXColor{clamp_u8(r + shade), clamp_u8(g + shade), clamp_u8(b + shade + 2), a});
+
+            GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+            GXPosition3f32(std::sin(th0) * cphi1 * rad_x, y1, std::cos(th0) * cphi1 * rad_z);
+            GXPosition3f32(std::sin(th1) * cphi1 * rad_x, y1, std::cos(th1) * cphi1 * rad_z);
+            GXPosition3f32(std::sin(th1) * cphi0 * rad_x, y0, std::cos(th1) * cphi0 * rad_z);
+            GXPosition3f32(std::sin(th0) * cphi0 * rad_x, y0, std::cos(th0) * cphi0 * rad_z);
+            GXEnd();
+        }
+    }
 }
-}
-}
+
 void DarkClonePacket::draw() {
-DarkCloneActor* self = owner;
-if (!self) return;
-daAlink_c* link = daAlink_getAlinkActorClass();
-ClonePoseState& st = self->pose;
-float phase_offset = (float)self->slot_index * 1.15f;
-float idle_breath = std::sin((float)self->anim_tick * 0.075f + phase_offset);
-s16 render_angle = self->shape_angle.y;
-s16 root_pitch_x = 0;
-s16 root_wobble_z = 0;
-float y_offset = 0.0f;
-float forward_lunge = 0.0f;
-bool is_hurt_flash = (self->hurt_cooldown > 18);
-int slash_elapsed = CLONE_ATTACK_COOLDOWN - self->attack_timer;
-bool is_slashing = (self->attack_timer > 0 && slash_elapsed <= 20);
-float slash_t = is_slashing ? ((float)slash_elapsed / 20.0f) : 0.0f;
-float swing_curve = 0.0f;
-if (is_slashing) {
-if (slash_t < 0.24f) {
-float k = smooth_step(slash_t / 0.24f);
-swing_curve = -0.38f * k;
-} else if (slash_t < 0.66f) {
-float k = smooth_step((slash_t - 0.24f) / 0.42f);
-swing_curve = -0.38f + 1.58f * k;
-} else {
-float k = smooth_step((slash_t - 0.66f) / 0.34f);
-swing_curve = 1.20f * (1.0f - 0.75f * k);
-}
-}
-float rb = st.run_blend;
-float gb = st.guard_blend;
-s16 torso_yaw = (s16)(std::sin(st.walk_cycle) * 2100.0f * rb);
-s16 torso_pitch = (s16)(idle_breath * 260.0f * (1.0f - rb) + 2350.0f * rb + 1100.0f * gb);
-s16 torso_roll = (s16)(std::cos(st.walk_cycle) * 950.0f * rb);
-s16 head_yaw = (s16)(std::sin((float)self->anim_tick * 0.042f + phase_offset) * 850.0f * (1.0f - rb) - torso_yaw / 2);
-s16 head_pitch = (s16)(-idle_breath * 220.0f - 1200.0f * rb);
-if (is_hurt_flash) {
-float hurt_prog = smooth_step((float)(38 - self->hurt_cooldown) / 20.0f);
-root_pitch_x = -3800;
-root_wobble_z = 2400;
-y_offset = 22.0f * std::sin(hurt_prog * 3.14159f);
-forward_lunge = -32.0f * std::sin(hurt_prog * 3.14159f);
-} else if (self->stunned_timer > 0) {
-root_wobble_z = (s16)(std::sin(self->anim_tick * 0.65f) * 3000.0f);
-render_angle += (s16)(std::cos(self->anim_tick * 0.45f) * 2000.0f);
-} else if (self->roll_timer > 0) {
-float progress = smooth_step(1.0f - ((float)self->roll_timer / (float)CLONE_ROLL_DURATION));
-y_offset = 28.0f * std::sin(progress * 3.14159f);
-root_pitch_x = (s16)(progress * 65535.0f);
-} else if (is_slashing) {
-float lunge_env = std::sin(smooth_step(slash_t) * 3.14159f);
-forward_lunge = 48.0f * lunge_env;
-if (self->current_move == MOVE_GREAT_SPIN) {
-render_angle += (s16)(smooth_step(slash_t) * 65535.0f);
-torso_pitch = 1600;
-} else if (self->current_move == MOVE_HELM_SPLITTER) {
-y_offset = 72.0f * lunge_env;
-root_pitch_x = (s16)(smooth_step(slash_t) * 65535.0f);
-} else if (self->current_move == MOVE_SHIELD_BASH) {
-torso_yaw = (s16)(-swing_curve * 5800.0f);
-torso_pitch = (s16)(1200.0f + swing_curve * 1600.0f);
-} else {
-torso_yaw = (s16)(swing_curve * 7200.0f);
-torso_pitch = (s16)(800.0f + swing_curve * 2200.0f);
-head_yaw = -torso_yaw / 2;
-}
-} else {
-y_offset = std::abs(std::sin(st.walk_cycle)) * 5.8f * rb;
-}
-float scale_factor = 1.18f;
-if (link) {
-scale_factor = 1.18f * link->scale.y;
-}
-cXyz clone_pos{
-self->current.pos.x + forward_lunge * cM_ssin(self->shape_angle.y),
-self->current.pos.y + y_offset,
-self->current.pos.z + forward_lunge * cM_scos(self->shape_angle.y)
-};
-mDoMtx_stack_c::transS(clone_pos.x, clone_pos.y, clone_pos.z);
-mDoMtx_stack_c::ZXYrotM(root_pitch_x, render_angle, root_wobble_z);
-mDoMtx_stack_c::scaleM(scale_factor, scale_factor, scale_factor);
-Mtx root_mtx;
-cMtx_copy(mDoMtx_stack_c::get(), root_mtx);
-GXClearVtxDesc();
-GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
-GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
-GXSetNumChans(1);
+    DarkCloneActor* self = owner;
+    if (!self) return;
+
+    daAlink_c* link = daAlink_getAlinkActorClass();
+    ClonePoseState& st = self->pose;
+
+    float phase_offset = (float)self->slot_index * 1.15f;
+    float idle_breath = std::sin((float)self->anim_tick * 0.075f + phase_offset);
+
+    s16 render_angle = self->shape_angle.y;
+    s16 root_pitch_x = 0;
+    s16 root_wobble_z = 0;
+    float pivot_y = 0.0f;
+    float y_offset = 0.0f;
+    float forward_lunge = 0.0f;
+
+    bool is_hurt_flash = (self->hurt_cooldown > 18);
+    int slash_elapsed = CLONE_ATTACK_COOLDOWN - self->attack_timer;
+    bool is_slashing = (self->attack_timer > 0 && slash_elapsed <= 22);
+    float slash_t = is_slashing ? ((float)slash_elapsed / 22.0f) : 0.0f;
+
+    float swing_curve = 0.0f;
+    if (is_slashing) {
+        if (slash_t < 0.24f) {
+            float k = smooth_step(slash_t / 0.24f);
+            swing_curve = -0.38f * k;
+        } else if (slash_t < 0.66f) {
+            float k = smooth_step((slash_t - 0.24f) / 0.42f);
+            swing_curve = -0.38f + 1.58f * k;
+        } else {
+            float k = smooth_step((slash_t - 0.66f) / 0.34f);
+            swing_curve = 1.20f * (1.0f - 0.75f * k);
+        }
+    }
+
+    float rb = st.run_blend;
+    float gb = st.guard_blend;
+
+    s16 torso_yaw = (s16)(std::sin(st.walk_cycle) * 2100.0f * rb);
+    s16 torso_pitch = (s16)(idle_breath * 260.0f * (1.0f - rb) + 2350.0f * rb + 1100.0f * gb);
+    s16 torso_roll = (s16)(std::cos(st.walk_cycle) * 950.0f * rb);
+    s16 head_yaw = (s16)(std::sin((float)self->anim_tick * 0.042f + phase_offset) * 850.0f * (1.0f - rb) - torso_yaw / 2);
+    s16 head_pitch = (s16)(-idle_breath * 220.0f - 1200.0f * rb);
+
+    bool is_air_attack = false;
+    float air_t = 0.0f;
+
+    if (is_hurt_flash) {
+        float hurt_prog = smooth_step((float)(38 - self->hurt_cooldown) / 20.0f);
+        root_pitch_x = -3800;
+        root_wobble_z = 2400;
+        y_offset = 22.0f * std::sin(hurt_prog * 3.14159f);
+        forward_lunge = -32.0f * std::sin(hurt_prog * 3.14159f);
+    } else if (self->stunned_timer > 0) {
+        root_wobble_z = (s16)(std::sin(self->anim_tick * 0.65f) * 3000.0f);
+        render_angle += (s16)(std::cos(self->anim_tick * 0.45f) * 2000.0f);
+    } else if (self->roll_timer > 0) {
+        // Rolamento rente ao chao (sem pular para o alto)
+        float progress = 1.0f - ((float)self->roll_timer / (float)CLONE_ROLL_DURATION);
+        pivot_y = 48.0f;
+        y_offset = -12.0f * std::sin(progress * 3.14159f);
+        root_pitch_x = (s16)(progress * 65535.0f);
+    } else if (is_slashing) {
+        float lunge_env = std::sin(smooth_step(slash_t) * 3.14159f);
+        forward_lunge = 52.0f * lunge_env;
+
+        if (self->current_move == MOVE_GREAT_SPIN) {
+            render_angle += (s16)(smooth_step(slash_t) * 65535.0f);
+            torso_pitch = 1600;
+        } else if (self->current_move == MOVE_HELM_SPLITTER) {
+            // Racha-Cranios: salto alto parabólico (115 unidades) + giro frontal aéreo + golpe vertical descendente
+            is_air_attack = true;
+            air_t = slash_t;
+            float jump_arc = std::sin(slash_t * 3.14159f);
+            y_offset = 115.0f * jump_arc;
+            forward_lunge = 68.0f * smooth_step(slash_t);
+            pivot_y = 65.0f;
+            if (slash_t < 0.72f) {
+                float flip_k = smooth_step(slash_t / 0.72f);
+                root_pitch_x = (s16)(flip_k * 65535.0f);
+            } else {
+                float slam_k = smooth_step((slash_t - 0.72f) / 0.28f);
+                root_pitch_x = (s16)(2200.0f * (1.0f - slam_k));
+            }
+            torso_pitch = (s16)(-2400.0f + slash_t * 5800.0f);
+        } else if (self->current_move == MOVE_JUMP_STRIKE) {
+            // Corte Voador (Jump Strike): salto atlético para frente com espada erguida e corte descendente
+            is_air_attack = true;
+            air_t = slash_t;
+            float jump_arc = std::sin(slash_t * 3.14159f);
+            y_offset = 88.0f * jump_arc;
+            forward_lunge = 75.0f * smooth_step(slash_t);
+            root_pitch_x = (s16)(-2800.0f + slash_t * 5400.0f);
+            torso_pitch = (s16)(-3200.0f + slash_t * 6400.0f);
+        } else if (self->current_move == MOVE_SHIELD_BASH) {
+            torso_yaw = (s16)(-swing_curve * 5800.0f);
+            torso_pitch = (s16)(1200.0f + swing_curve * 1600.0f);
+        } else {
+            torso_yaw = (s16)(swing_curve * 7200.0f);
+            torso_pitch = (s16)(800.0f + swing_curve * 2200.0f);
+            head_yaw = -torso_yaw / 2;
+        }
+    } else {
+        y_offset = std::abs(std::sin(st.walk_cycle)) * 5.8f * rb;
+    }
+
+    float scale_factor = 1.18f;
+    if (link) {
+        scale_factor = 1.18f * link->scale.y;
+    }
+
+    cXyz clone_pos{
+        self->current.pos.x + forward_lunge * cM_ssin(self->shape_angle.y),
+        self->current.pos.y + y_offset + pivot_y,
+        self->current.pos.z + forward_lunge * cM_scos(self->shape_angle.y)
+    };
+
+    mDoMtx_stack_c::transS(clone_pos.x, clone_pos.y, clone_pos.z);
+    mDoMtx_stack_c::ZXYrotM(root_pitch_x, render_angle, root_wobble_z);
+    if (pivot_y != 0.0f) {
+        mDoMtx_stack_c::transM(0.0f, -pivot_y, 0.0f);
+    }
+    mDoMtx_stack_c::scaleM(scale_factor, scale_factor, scale_factor);
+    Mtx root_mtx;
+    cMtx_copy(mDoMtx_stack_c::get(), root_mtx);
+
+    GXClearVtxDesc();
+    GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
+    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+    GXSetNumChans(1);
 GXSetChanCtrl(GX_COLOR0A0, GX_FALSE, GX_SRC_REG, GX_SRC_REG, 0, GX_DF_NONE, GX_AF_NONE);
 GXSetNumTexGens(0);
 GXSetNumTevStages(1);
@@ -440,7 +497,6 @@ GXSetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
 GXSetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
 GXSetCullMode(GX_CULL_NONE);
 GXSetCurrentMtx(GX_PNMTX0);
-// Mesmas cores escuras aprovadas
 u8 tunic_r = is_hurt_flash ? 160 : 18;
 u8 tunic_g = 16;
 u8 tunic_b = is_hurt_flash ? 24 : 28;
@@ -464,11 +520,16 @@ s16 left_hip_rx = base_stance_l + (s16)(run_sin * 6800.0f * rb);
 s16 right_hip_rx = base_stance_r + (s16)(-run_sin * 6800.0f * rb);
 s16 left_knee_rx = base_knee + (s16)(std::max(0.0f, -run_cos) * 7800.0f * rb);
 s16 right_knee_rx = base_knee + (s16)(std::max(0.0f, run_cos) * 7800.0f * rb);
+if (is_air_attack) {
+// Pose aérea dinâmica: pernas dobradas no salto e estendidas na aterrissagem
+float air_env = std::sin(air_t * 3.14159f);
+left_hip_rx = (s16)(-4800.0f * air_env);
+right_hip_rx = (s16)(3200.0f * air_env);
+left_knee_rx = (s16)(7600.0f * air_env + 1800.0f);
+right_knee_rx = (s16)(5400.0f * air_env + 1800.0f);
+}
 s16 left_ankle_rx = -(left_hip_rx + left_knee_rx) / 2;
 s16 right_ankle_rx = -(right_hip_rx + right_knee_rx) / 2;
-// =========================================================================
-// 1. PERNAS ESCULPIDAS (24 FACETAS COM MUSCULATURA, BOTAS DOBRADAS E TIRAS)
-// =========================================================================
 for (int side = -1; side <= 1; side += 2) {
 float hip_x = side * 7.4f;
 s16 hip_rx = (side < 0) ? left_hip_rx : right_hip_rx;
@@ -479,14 +540,12 @@ mDoMtx_stack_c::transM(hip_x, 78.0f, 0.0f);
 mDoMtx_stack_c::ZXYrotM(hip_rx, 0, side * 220);
 Mtx thigh_mtx;
 cMtx_copy(mDoMtx_stack_c::get(), thigh_mtx);
-// Coxa anatômica (mais larga em cima, curva muscular no meio, afunilada no joelho)
 gx_draw_sculpted_limb(thigh_mtx, 0.0f, -16.5f, 0.0f, 0, 0, 0, 6.2f, 6.6f, 5.5f, 6.0f, 4.6f, 5.0f, 17.0f, 22, 22, 32, a);
 mDoMtx_stack_c::copy(thigh_mtx);
 mDoMtx_stack_c::transM(0.0f, -34.0f, 0.0f);
 mDoMtx_stack_c::ZXYrotM(knee_rx, 0, 0);
 Mtx shin_mtx;
 cMtx_copy(mDoMtx_stack_c::get(), shin_mtx);
-// Articulação esférica do joelho + dobra virada da bota + cano anatômico + tira de couro
 gx_draw_ellipsoid(shin_mtx, 0.0f, 0.0f, 0.4f, 0, 0, 0, 4.8f, 4.8f, 5.2f, 20, 20, 30, a);
 gx_draw_sculpted_limb(shin_mtx, 0.0f, -4.2f, 0.0f, 0, 0, 0, 5.7f, 6.1f, 6.0f, 6.4f, 5.5f, 5.9f, 3.6f, tunic_dark_r, tunic_dark_g, tunic_dark_b, a);
 gx_draw_sculpted_limb(shin_mtx, 0.0f, -21.5f, 0.0f, 0, 0, 0, 5.1f, 5.5f, 4.9f, 5.4f, 4.1f, 4.5f, 15.0f, 14, 14, 20, a);
@@ -496,22 +555,16 @@ mDoMtx_stack_c::transM(0.0f, -37.5f, 0.0f);
 mDoMtx_stack_c::ZXYrotM(ankle_rx, 0, 0);
 Mtx foot_mtx;
 cMtx_copy(mDoMtx_stack_c::get(), foot_mtx);
-// Bota arredondada com peito do pé curvo, biqueira e solado
 gx_draw_ellipsoid(foot_mtx, 0.0f, -2.2f, 3.4f, 0, 0, 0, 4.6f, 3.4f, 9.2f, 12, 12, 18, a);
 gx_draw_tapered_part(foot_mtx, 0.0f, -5.2f, 3.5f, 0, 0, 0, 4.7f, 9.0f, 4.9f, 9.3f, 1.2f, 8, 8, 12, a);
 }
-// =========================================================================
-// 2. PELVE, CINTOS DUPLOS DO TP, BOLSAS, SAIOTE E TRONCO ATLÉTICO DE 24 LADOS
-// =========================================================================
-// Cinto horizontal principal + fivela quadrada ornamentada + cinto secundário caído + bolsas
 gx_draw_sculpted_limb(root_mtx, 0.0f, 85.0f, 0.0f, 0, 0, 0, 12.2f, 8.2f, 12.5f, 8.5f, 12.7f, 8.7f, 3.4f, 10, 10, 15, a);
 gx_draw_part(root_mtx, 0.0f, 85.0f, 8.9f, 0, 0, 0, 3.8f, 3.8f, 0.9f, trim_r, trim_g, trim_b, a);
 gx_draw_part(root_mtx, 0.0f, 85.0f, 9.3f, 0, 0, 0, 2.2f, 2.2f, 0.6f, 15, 15, 22, a);
 gx_draw_sculpted_limb(root_mtx, 0.0f, 80.5f, 0.0f, 400, 0, -600, 12.8f, 8.8f, 13.0f, 9.0f, 13.1f, 9.1f, 1.6f, 16, 16, 24, a);
 gx_draw_ellipsoid(root_mtx, -13.2f, 80.0f, -1.5f, 0, 0, 0, 2.8f, 4.5f, 3.8f, 15, 15, 22, a);
 gx_draw_ellipsoid(root_mtx,  12.8f, 79.5f, -3.5f, 0, 0, 0, 2.5f, 4.0f, 3.4f, 15, 15, 22, a);
-// Saiote da túnica em 4 painéis arredondados com abertura frontal e barra dobrada
-s16 skirt_flare = (s16)(450.0f + 700.0f * rb);
+s16 skirt_flare = (s16)(450.0f + 700.0f * rb + (is_air_attack ? 1400.0f : 0.0f));
 gx_draw_tapered_part(root_mtx, -6.6f, 69.5f, 1.8f, -skirt_flare, 0, -550, 6.2f, 7.6f, 7.8f, 9.4f, 13.5f, tunic_dark_r, tunic_dark_g, tunic_dark_b, a);
 gx_draw_tapered_part(root_mtx,  6.6f, 69.5f, 1.8f, -skirt_flare, 0,  550, 6.2f, 7.6f, 7.8f, 9.4f, 13.5f, tunic_dark_r, tunic_dark_g, tunic_dark_b, a);
 gx_draw_tapered_part(root_mtx,  0.0f, 69.5f, -4.6f, skirt_flare + 350, 0, 0, 12.2f, 4.5f, 14.8f, 5.8f, 13.5f, tunic_dark_r, tunic_dark_g, tunic_dark_b, a);
@@ -520,126 +573,131 @@ mDoMtx_stack_c::transM(0.0f, 87.0f, 0.0f);
 mDoMtx_stack_c::ZXYrotM(torso_pitch, torso_yaw, torso_roll);
 Mtx chest_mtx;
 cMtx_copy(mDoMtx_stack_c::get(), chest_mtx);
-// Tórax atlético esculpido (cintura fina, peitoral largo, ombros arredondados)
 gx_draw_sculpted_limb(chest_mtx, 0.0f, 19.5f, 0.0f, 0, 0, 0, 15.6f, 9.8f, 13.8f, 9.0f, 11.6f, 7.8f, 19.5f, tunic_r, tunic_g, tunic_b, a);
-// Cota de malha interna na gola em V e colarinho
 gx_draw_tapered_part(chest_mtx, 0.0f, 34.5f, 4.5f, 0, 0, 0, 7.6f, 5.4f, 2.8f, 4.2f, 5.8f, trim_r, trim_g, trim_b, a);
 gx_draw_sculpted_limb(chest_mtx, 0.0f, 40.0f, 0.0f, 0, 0, 0, 7.0f, 7.0f, 7.2f, 7.2f, 7.5f, 7.5f, 3.0f, trim_r, trim_g, trim_b, a);
-// Correia diagonal no peito com fivela + Bainha da Master Sword nas costas
 gx_draw_sculpted_limb(chest_mtx, 0.0f, 19.5f, 0.0f, 0, 0, -5800, 15.9f, 10.1f, 15.9f, 10.1f, 15.9f, 10.1f, 2.2f, 10, 10, 14, a);
 gx_draw_part(chest_mtx, 5.5f, 25.0f, 9.8f, 0, 0, -5800, 2.4f, 2.8f, 0.8f, trim_r, trim_g, trim_b, a);
 gx_draw_sculpted_limb(chest_mtx, -2.0f, 11.0f, -11.4f, 400, 0, -5400, 3.3f, 1.9f, 2.9f, 1.7f, 2.1f, 1.3f, 36.0f, 14, 14, 22, a);
 gx_draw_part(chest_mtx, -2.0f, 26.0f, -11.4f, 400, 0, -5400, 3.6f, 2.4f, 2.2f, trim_r, trim_g, trim_b, a);
-gx_draw_part(chest_mtx, -2.0f, -6.0f, -11.4f, 400, 0, -5400, 2.4f, 2.8f, 1.6f, trim_r, trim_g, trim_b, a);
-// =========================================================================
-// 3. CABEÇA HYLIAN REALISTA (ELIPSOIDE + QUEIXO + ORELHAS + CABELO + GORRO 5 GOMOS)
-// =========================================================================
-mDoMtx_stack_c::copy(chest_mtx);
-mDoMtx_stack_c::transM(0.0f, 42.5f, 0.0f);
-mDoMtx_stack_c::ZXYrotM(head_pitch, head_yaw, 0);
-Mtx head_mtx;
-cMtx_copy(mDoMtx_stack_c::get(), head_mtx);
-// Pescoço anatômico
-gx_draw_sculpted_limb(head_mtx, 0.0f, 2.8f, 0.0f, 0, 0, 0, 4.8f, 4.8f, 5.0f, 5.0f, 5.4f, 5.4f, 4.2f, skin_r, skin_g, skin_b, a);
-// Crânio + rosto ovalado + queixo esculpido + nariz + lábios sutis
-gx_draw_ellipsoid(head_mtx, 0.0f, 15.8f, 0.2f, 0, 0, 0, 10.6f, 11.2f, 11.2f, skin_r, skin_g, skin_b, a);
-gx_draw_ellipsoid(head_mtx, 0.0f, 10.2f, 1.8f, 1200, 0, 0, 7.6f, 6.2f, 8.6f, skin_r, skin_g, skin_b, a);
-gx_draw_tapered_part(head_mtx, 0.0f, 12.2f, 10.4f, -1100, 0, 0, 1.0f, 1.8f, 1.6f, 2.2f, 2.4f, skin_r, skin_g, skin_b, a);
-gx_draw_part(head_mtx, 0.0f, 8.2f, 9.4f, 0, 0, 0, 2.2f, 0.5f, 0.7f, 16, 14, 22, a);
-// Orelhas pontudas de Hylian esculpidas
-gx_draw_tapered_part(head_mtx, -11.8f, 14.2f, -0.6f, 0, -2800,  3400, 1.0f, 1.4f, 2.6f, 2.8f, 5.6f, skin_r, skin_g, skin_b, a);
-gx_draw_tapered_part(head_mtx,  11.8f, 14.2f, -0.6f, 0,  2800, -3400, 1.0f, 1.4f, 2.6f, 2.8f, 5.6f, skin_r, skin_g, skin_b, a);
-// Olhos expressivos de Twilight Princess (esclera escura + íris vermelha brilhante + sobrancelhas)
-gx_draw_part(head_mtx, -4.1f, 14.8f, 10.4f, 0, -800, -700, 2.6f, 1.5f, 0.6f, 12, 10, 16, 255);
-gx_draw_part(head_mtx,  4.1f, 14.8f, 10.4f, 0,  800,  700, 2.6f, 1.5f, 0.6f, 12, 10, 16, 255);
-gx_draw_part(head_mtx, -4.0f, 14.8f, 10.6f, 0, -800, -700, 1.6f, 1.3f, 0.6f, 255, 22, 22, 255);
-gx_draw_part(head_mtx,  4.0f, 14.8f, 10.6f, 0,  800,  700, 1.6f, 1.3f, 0.6f, 255, 22, 22, 255);
-gx_draw_part(head_mtx, -4.2f, 16.8f, 10.5f, 0, -800, -1300, 3.0f, 0.6f, 0.7f, 10, 10, 14, 255);
-gx_draw_part(head_mtx,  4.2f, 16.8f, 10.5f, 0,  800,  1300, 3.0f, 0.6f, 0.7f, 10, 10, 14, 255);
-// Cabelo em camadas (mechas da franja dividida + costeletas pontudas + nuca)
-gx_draw_tapered_part(head_mtx, -5.2f, 20.2f, 8.8f, 1800, -600, -2100, 4.6f, 2.6f, 1.4f, 1.2f, 5.4f, 14, 14, 20, a);
-gx_draw_tapered_part(head_mtx,  5.2f, 20.2f, 8.8f, 1800,  600,  2100, 4.6f, 2.6f, 1.4f, 1.2f, 5.4f, 14, 14, 20, a);
-gx_draw_tapered_part(head_mtx, -1.8f, 20.6f, 9.5f, 2100, 0, -900, 2.4f, 1.8f, 0.8f, 0.8f, 4.2f, 14, 14, 20, a);
-gx_draw_tapered_part(head_mtx, -9.6f, 12.2f, 4.0f, 400, 0, -400, 1.8f, 2.6f, 0.8f, 1.2f, 6.2f, 14, 14, 20, a);
-gx_draw_tapered_part(head_mtx,  9.6f, 12.2f, 4.0f, 400, 0,  400, 1.8f, 2.6f, 0.8f, 1.2f, 6.2f, 14, 14, 20, a);
-gx_draw_sculpted_limb(head_mtx, 0.0f, 11.0f, -7.8f, -800, 0, 0, 8.8f, 3.6f, 8.2f, 3.4f, 7.2f, 3.0f, 5.5f, 14, 14, 20, a);
-// Gorro longo do Dark Link em 5 gomos esculpidos com física de mola
-s16 hat_rx = (s16)(st.hat_angle_x);
-s16 hat_rz = (s16)(st.hat_angle_z);
-mDoMtx_stack_c::copy(head_mtx);
-mDoMtx_stack_c::transM(0.0f, 22.8f, -1.2f);
-mDoMtx_stack_c::ZXYrotM(-2600 + hat_rx, 0, hat_rz);
-Mtx hat_base_mtx;
-cMtx_copy(mDoMtx_stack_c::get(), hat_base_mtx);
-gx_draw_sculpted_limb(hat_base_mtx, 0.0f, 0.0f, 0.0f, 0, 0, 0, 11.2f, 11.6f, 11.6f, 12.0f, 11.3f, 11.7f, 2.8f, tunic_dark_r, tunic_dark_g, tunic_dark_b, a);
-gx_draw_sculpted_limb(hat_base_mtx, 0.0f, 5.5f, -4.5f, -2200 + hat_rx / 2, 0, hat_rz / 2, 9.2f, 9.6f, 10.2f, 10.6f, 10.8f, 11.2f, 5.2f, tunic_r, tunic_g, tunic_b, a);
-gx_draw_sculpted_limb(hat_base_mtx, 0.0f, 9.0f, -15.5f, -5800 + hat_rx, 0, hat_rz, 6.4f, 6.8f, 7.6f, 8.0f, 8.8f, 9.2f, 8.5f, tunic_r, tunic_g, tunic_b, a);
-gx_draw_sculpted_limb(hat_base_mtx, 0.0f, 8.2f, -29.0f, -8600 + hat_rx, 0, hat_rz, 3.2f, 3.5f, 4.6f, 5.0f, 6.0f, 6.4f, 8.5f, tunic_dark_r, tunic_dark_g, tunic_dark_b, a);
-gx_draw_ellipsoid(hat_base_mtx, 0.0f, 6.5f, -38.5f, -9200 + hat_rx, 0, hat_rz, 2.4f, 3.6f, 2.4f, tunic_dark_r, tunic_dark_g, tunic_dark_b, a);
-// =========================================================================
-// 4. BRAÇO ESQUERDO (OMBRO ESFÉRICO + BÍCEPS + MANOPLA + MASTER SWORD)
-// =========================================================================
-s16 l_shoulder_rx = (s16)(-2400.0f - run_sin * 4200.0f * rb);
-s16 l_shoulder_ry = 0;
-s16 l_shoulder_rz = -1400;
-s16 l_elbow_rx = (s16)(-2200.0f - 1800.0f * rb);
-if (is_slashing) {
-if (self->current_move == MOVE_HELM_SPLITTER) {
-l_shoulder_rx = (s16)(-24000.0f + swing_curve * 32000.0f);
-l_elbow_rx = -1800;
-} else if (self->current_move == MOVE_GREAT_SPIN) {
-l_shoulder_rx = -11000;
-l_shoulder_rz = -12000;
-l_elbow_rx = -1200;
-} else if (self->combo_step % 2 == 1) {
-l_shoulder_rx = (s16)(6500.0f - swing_curve * 22000.0f);
-l_shoulder_ry = (s16)(9000.0f - swing_curve * 18000.0f);
-l_elbow_rx = -2500;
-} else {
-l_shoulder_rx = (s16)(-13500.0f + swing_curve * 21000.0f);
-l_shoulder_ry = (s16)(-11500.0f + swing_curve * 23000.0f);
-l_elbow_rx = (s16)(-4500.0f + swing_curve * 3200.0f);
-}
-}
-mDoMtx_stack_c::copy(chest_mtx);
-mDoMtx_stack_c::transM(17.6f, 32.5f, 0.0f);
-mDoMtx_stack_c::ZXYrotM(l_shoulder_rx, l_shoulder_ry, l_shoulder_rz);
-Mtx l_upper_arm_mtx;
-cMtx_copy(mDoMtx_stack_c::get(), l_upper_arm_mtx);
-gx_draw_ellipsoid(l_upper_arm_mtx, 0.0f, -1.5f, 0.0f, 0, 0, 0, 5.4f, 5.4f, 5.4f, tunic_r, tunic_g, tunic_b, a);
-gx_draw_sculpted_limb(l_upper_arm_mtx, 0.0f, -11.5f, 0.0f, 0, 0, 0, 4.3f, 4.3f, 4.0f, 4.0f, 3.6f, 3.6f, 8.5f, trim_r, trim_g, trim_b, a);
-mDoMtx_stack_c::copy(l_upper_arm_mtx);
-mDoMtx_stack_c::transM(0.0f, -20.5f, 0.0f);
-mDoMtx_stack_c::ZXYrotM(l_elbow_rx, 0, 0);
-Mtx l_forearm_mtx;
-cMtx_copy(mDoMtx_stack_c::get(), l_forearm_mtx);
-gx_draw_ellipsoid(l_forearm_mtx, 0.0f, 0.0f, 0.0f, 0, 0, 0, 3.7f, 3.7f, 3.7f, trim_r, trim_g, trim_b, a);
-gx_draw_sculpted_limb(l_forearm_mtx, 0.0f, -7.5f, 0.0f, 0, 0, 0, 4.0f, 4.0f, 3.8f, 3.8f, 3.5f, 3.5f, 7.5f, 14, 14, 20, a);
-gx_draw_ellipsoid(l_forearm_mtx, 0.0f, -16.5f, 0.2f, 0, 0, 0, 3.8f, 3.5f, 4.2f, 20, 20, 28, a);
-// Master Sword esculpida na mão esquerda
-mDoMtx_stack_c::copy(l_forearm_mtx);
-mDoMtx_stack_c::transM(0.0f, -17.5f, 4.0f);
-mDoMtx_stack_c::ZXYrotM(3200, 0, 0);
-Mtx sword_mtx;
-cMtx_copy(mDoMtx_stack_c::get(), sword_mtx);
-gx_draw_ellipsoid(sword_mtx, 0.0f, 0.0f, -11.2f, 0, 0, 0, 2.5f, 2.5f, 2.5f, trim_r, trim_g, trim_b, a);
-gx_draw_sculpted_limb(sword_mtx, 0.0f, 0.0f, -3.5f, 16384, 0, 0, 1.7f, 2.0f, 1.8f, 2.1f, 1.7f, 2.0f, 6.5f, 24, 20, 42, a);
-gx_draw_part(sword_mtx, 0.0f, 0.0f, 4.5f, 0, 0, 0, 10.8f, 2.4f, 2.2f, 48, 44, 76, a);
-gx_draw_part(sword_mtx, -9.8f, 0.0f, 7.4f, 0,  3200, 0, 3.4f, 2.0f, 3.0f, 48, 44, 76, a);
-gx_draw_part(sword_mtx,  9.8f, 0.0f, 7.4f, 0, -3200, 0, 3.4f, 2.0f, 3.0f, 48, 44, 76, a);
-gx_draw_ellipsoid(sword_mtx, 0.0f, 0.0f, 5.2f, 0, 0, 0, 2.0f, 2.6f, 1.4f, 220, 40, 60, 255);
-gx_draw_tapered_part(sword_mtx, 0.0f, 0.0f, 36.0f, 0, 0, 0, 2.6f, 29.0f, 2.6f, 29.0f, 1.4f, 135, 45, 210, 255);
-gx_draw_tapered_part(sword_mtx, 0.0f, 0.0f, 70.0f, 0, 0, 0, 0.2f, 5.5f, 2.6f, 5.5f, 1.2f, 175, 70, 245, 255);
-// =========================================================================
-// 5. BRAÇO DIREITO (OMBRO ESFÉRICO + MANOPLA) + HYLIAN SHIELD ARQUEADO
-// =========================================================================
-s16 r_shoulder_rx = (s16)(-1600.0f + run_sin * 4200.0f * rb - 6200.0f * gb);
-s16 r_shoulder_ry = (s16)(1200.0f - 6000.0f * gb);
-s16 r_elbow_rx = (s16)(-2200.0f - 1600.0f * rb - 4300.0f * gb);
-if (is_slashing) {
-if (self->current_move == MOVE_SHIELD_BASH) {
-r_shoulder_rx = (s16)(-4000.0f - swing_curve * 8500.0f);
-r_shoulder_ry = (s16)(-2000.0f - swing_curve * 5500.0f);
+gx_draw_part(chest_mtx, -2.0f, -6.0f, -11.4f, 400, 0, -5400, 2.4f, 2.8f, 1.6f, trim_r, trim_g, trim_b, a); mDoMtx_stack_c::copy(chest_mtx);
+    mDoMtx_stack_c::transM(0.0f, 42.5f, 0.0f);
+    mDoMtx_stack_c::ZXYrotM(head_pitch, head_yaw, 0);
+    Mtx head_mtx;
+    cMtx_copy(mDoMtx_stack_c::get(), head_mtx);
+
+    gx_draw_sculpted_limb(head_mtx, 0.0f, 2.8f, 0.0f, 0, 0, 0, 4.8f, 4.8f, 5.0f, 5.0f, 5.4f, 5.4f, 4.2f, skin_r, skin_g, skin_b, a);
+    gx_draw_ellipsoid(head_mtx, 0.0f, 15.8f, 0.2f, 0, 0, 0, 10.6f, 11.2f, 11.2f, skin_r, skin_g, skin_b, a);
+    gx_draw_ellipsoid(head_mtx, 0.0f, 10.2f, 1.8f, 1200, 0, 0, 7.6f, 6.2f, 8.6f, skin_r, skin_g, skin_b, a);
+    gx_draw_tapered_part(head_mtx, 0.0f, 12.2f, 10.4f, -1100, 0, 0, 1.0f, 1.8f, 1.6f, 2.2f, 2.4f, skin_r, skin_g, skin_b, a);
+    gx_draw_part(head_mtx, 0.0f, 8.2f, 9.4f, 0, 0, 0, 2.2f, 0.5f, 0.7f, 16, 14, 22, a);
+
+    gx_draw_tapered_part(head_mtx, -11.8f, 14.2f, -0.6f, 0, -2800,  3400, 1.0f, 1.4f, 2.6f, 2.8f, 5.6f, skin_r, skin_g, skin_b, a);
+    gx_draw_tapered_part(head_mtx,  11.8f, 14.2f, -0.6f, 0,  2800, -3400, 1.0f, 1.4f, 2.6f, 2.8f, 5.6f, skin_r, skin_g, skin_b, a);
+
+    gx_draw_part(head_mtx, -4.1f, 14.8f, 10.4f, 0, -800, -700, 2.6f, 1.5f, 0.6f, 12, 10, 16, 255);
+    gx_draw_part(head_mtx,  4.1f, 14.8f, 10.4f, 0,  800,  700, 2.6f, 1.5f, 0.6f, 12, 10, 16, 255);
+    gx_draw_part(head_mtx, -4.0f, 14.8f, 10.6f, 0, -800, -700, 1.6f, 1.3f, 0.6f, 255, 22, 22, 255);
+    gx_draw_part(head_mtx,  4.0f, 14.8f, 10.6f, 0,  800,  700, 1.6f, 1.3f, 0.6f, 255, 22, 22, 255);
+    gx_draw_part(head_mtx, -4.2f, 16.8f, 10.5f, 0, -800, -1300, 3.0f, 0.6f, 0.7f, 10, 10, 14, 255);
+    gx_draw_part(head_mtx,  4.2f, 16.8f, 10.5f, 0,  800,  1300, 3.0f, 0.6f, 0.7f, 10, 10, 14, 255);
+
+    gx_draw_tapered_part(head_mtx, -5.2f, 20.2f, 8.8f, 1800, -600, -2100, 4.6f, 2.6f, 1.4f, 1.2f, 5.4f, 14, 14, 20, a);
+    gx_draw_tapered_part(head_mtx,  5.2f, 20.2f, 8.8f, 1800,  600,  2100, 4.6f, 2.6f, 1.4f, 1.2f, 5.4f, 14, 14, 20, a);
+    gx_draw_tapered_part(head_mtx, -1.8f, 20.6f, 9.5f, 2100, 0, -900, 2.4f, 1.8f, 0.8f, 0.8f, 4.2f, 14, 14, 20, a);
+    gx_draw_tapered_part(head_mtx, -9.6f, 12.2f, 4.0f, 400, 0, -400, 1.8f, 2.6f, 0.8f, 1.2f, 6.2f, 14, 14, 20, a);
+    gx_draw_tapered_part(head_mtx,  9.6f, 12.2f, 4.0f, 400, 0,  400, 1.8f, 2.6f, 0.8f, 1.2f, 6.2f, 14, 14, 20, a);
+    gx_draw_sculpted_limb(head_mtx, 0.0f, 11.0f, -7.8f, -800, 0, 0, 8.8f, 3.6f, 8.2f, 3.4f, 7.2f, 3.0f, 5.5f, 14, 14, 20, a);
+
+    s16 hat_rx = (s16)(st.hat_angle_x - (is_air_attack ? 2800.0f * std::sin(air_t * 3.14159f) : 0.0f));
+    s16 hat_rz = (s16)(st.hat_angle_z);
+
+    mDoMtx_stack_c::copy(head_mtx);
+    mDoMtx_stack_c::transM(0.0f, 22.8f, -1.2f);
+    mDoMtx_stack_c::ZXYrotM(-2600 + hat_rx, 0, hat_rz);
+    Mtx hat_base_mtx;
+    cMtx_copy(mDoMtx_stack_c::get(), hat_base_mtx);
+
+    gx_draw_sculpted_limb(hat_base_mtx, 0.0f, 0.0f, 0.0f, 0, 0, 0, 11.2f, 11.6f, 11.6f, 12.0f, 11.3f, 11.7f, 2.8f, tunic_dark_r, tunic_dark_g, tunic_dark_b, a);
+    gx_draw_sculpted_limb(hat_base_mtx, 0.0f, 5.5f, -4.5f, -2200 + hat_rx / 2, 0, hat_rz / 2, 9.2f, 9.6f, 10.2f, 10.6f, 10.8f, 11.2f, 5.2f, tunic_r, tunic_g, tunic_b, a);
+    gx_draw_sculpted_limb(hat_base_mtx, 0.0f, 9.0f, -15.5f, -5800 + hat_rx, 0, hat_rz, 6.4f, 6.8f, 7.6f, 8.0f, 8.8f, 9.2f, 8.5f, tunic_r, tunic_g, tunic_b, a);
+    gx_draw_sculpted_limb(hat_base_mtx, 0.0f, 8.2f, -29.0f, -8600 + hat_rx, 0, hat_rz, 3.2f, 3.5f, 4.6f, 5.0f, 6.0f, 6.4f, 8.5f, tunic_dark_r, tunic_dark_g, tunic_dark_b, a);
+    gx_draw_ellipsoid(hat_base_mtx, 0.0f, 6.5f, -38.5f, -9200 + hat_rx, 0, hat_rz, 2.4f, 3.6f, 2.4f, tunic_dark_r, tunic_dark_g, tunic_dark_b, a);
+
+    s16 l_shoulder_rx = (s16)(-2400.0f - run_sin * 4200.0f * rb);
+    s16 l_shoulder_ry = 0;
+    s16 l_shoulder_rz = -1400;
+    s16 l_elbow_rx = (s16)(-2200.0f - 1800.0f * rb);
+
+    if (is_slashing) {
+        if (self->current_move == MOVE_HELM_SPLITTER || self->current_move == MOVE_JUMP_STRIKE) {
+            // Braço ergue a espada bem acima da cabeça na subida e desce em golpe vertical fulminante
+            if (slash_t < 0.45f) {
+                float raise_k = smooth_step(slash_t / 0.45f);
+                l_shoulder_rx = (s16)(-2400.0f - raise_k * 23000.0f);
+                l_elbow_rx = (s16)(-2200.0f - raise_k * 2800.0f);
+            } else {
+                float slam_k = smooth_step((slash_t - 0.45f) / 0.55f);
+                l_shoulder_rx = (s16)(-25400.0f + slam_k * 31000.0f);
+                l_elbow_rx = (s16)(-5000.0f + slam_k * 4200.0f);
+            }
+        } else if (self->current_move == MOVE_GREAT_SPIN) {
+            l_shoulder_rx = -11000;
+            l_shoulder_rz = -12000;
+            l_elbow_rx = -1200;
+        } else if (self->combo_step % 2 == 1) {
+            l_shoulder_rx = (s16)(6500.0f - swing_curve * 22000.0f);
+            l_shoulder_ry = (s16)(9000.0f - swing_curve * 18000.0f);
+            l_elbow_rx = -2500;
+        } else {
+            l_shoulder_rx = (s16)(-13500.0f + swing_curve * 21000.0f);
+            l_shoulder_ry = (s16)(-11500.0f + swing_curve * 23000.0f);
+            l_elbow_rx = (s16)(-4500.0f + swing_curve * 3200.0f);
+        }
+    }
+
+    mDoMtx_stack_c::copy(chest_mtx);
+    mDoMtx_stack_c::transM(17.6f, 32.5f, 0.0f);
+    mDoMtx_stack_c::ZXYrotM(l_shoulder_rx, l_shoulder_ry, l_shoulder_rz);
+    Mtx l_upper_arm_mtx;
+    cMtx_copy(mDoMtx_stack_c::get(), l_upper_arm_mtx);
+
+    gx_draw_ellipsoid(l_upper_arm_mtx, 0.0f, -1.5f, 0.0f, 0, 0, 0, 5.4f, 5.4f, 5.4f, tunic_r, tunic_g, tunic_b, a);
+    gx_draw_sculpted_limb(l_upper_arm_mtx, 0.0f, -11.5f, 0.0f, 0, 0, 0, 4.3f, 4.3f, 4.0f, 4.0f, 3.6f, 3.6f, 8.5f, trim_r, trim_g, trim_b, a);
+
+    mDoMtx_stack_c::copy(l_upper_arm_mtx);
+    mDoMtx_stack_c::transM(0.0f, -20.5f, 0.0f);
+    mDoMtx_stack_c::ZXYrotM(l_elbow_rx, 0, 0);
+    Mtx l_forearm_mtx;
+    cMtx_copy(mDoMtx_stack_c::get(), l_forearm_mtx);
+
+    gx_draw_ellipsoid(l_forearm_mtx, 0.0f, 0.0f, 0.0f, 0, 0, 0, 3.7f, 3.7f, 3.7f, trim_r, trim_g, trim_b, a);
+    gx_draw_sculpted_limb(l_forearm_mtx, 0.0f, -7.5f, 0.0f, 0, 0, 0, 4.0f, 4.0f, 3.8f, 3.8f, 3.5f, 3.5f, 7.5f, 14, 14, 20, a);
+    gx_draw_ellipsoid(l_forearm_mtx, 0.0f, -16.5f, 0.2f, 0, 0, 0, 3.8f, 3.5f, 4.2f, 20, 20, 28, a);
+
+    mDoMtx_stack_c::copy(l_forearm_mtx);
+    mDoMtx_stack_c::transM(0.0f, -17.5f, 4.0f);
+    mDoMtx_stack_c::ZXYrotM(3200, 0, 0);
+    Mtx sword_mtx;
+    cMtx_copy(mDoMtx_stack_c::get(), sword_mtx);
+
+    gx_draw_ellipsoid(sword_mtx, 0.0f, 0.0f, -11.2f, 0, 0, 0, 2.5f, 2.5f, 2.5f, trim_r, trim_g, trim_b, a);
+    gx_draw_sculpted_limb(sword_mtx, 0.0f, 0.0f, -3.5f, 16384, 0, 0, 1.7f, 2.0f, 1.8f, 2.1f, 1.7f, 2.0f, 6.5f, 24, 20, 42, a);
+    gx_draw_part(sword_mtx, 0.0f, 0.0f, 4.5f, 0, 0, 0, 10.8f, 2.4f, 2.2f, 48, 44, 76, a);
+    gx_draw_part(sword_mtx, -9.8f, 0.0f, 7.4f, 0,  3200, 0, 3.4f, 2.0f, 3.0f, 48, 44, 76, a);
+    gx_draw_part(sword_mtx,  9.8f, 0.0f, 7.4f, 0, -3200, 0, 3.4f, 2.0f, 3.0f, 48, 44, 76, a);
+    gx_draw_ellipsoid(sword_mtx, 0.0f, 0.0f, 5.2f, 0, 0, 0, 2.0f, 2.6f, 1.4f, 220, 40, 60, 255);
+    gx_draw_tapered_part(sword_mtx, 0.0f, 0.0f, 36.0f, 0, 0, 0, 2.6f, 29.0f, 2.6f, 29.0f, 1.4f, 135, 45, 210, 255);
+    gx_draw_tapered_part(sword_mtx, 0.0f, 0.0f, 70.0f, 0, 0, 0, 0.2f, 5.5f, 2.6f, 5.5f, 1.2f, 175, 70, 245, 255);
+
+    s16 r_shoulder_rx = (s16)(-1600.0f + run_sin * 4200.0f * rb - 6200.0f * gb);
+    s16 r_shoulder_ry = (s16)(1200.0f - 6000.0f * gb);
+    s16 r_elbow_rx = (s16)(-2200.0f - 1600.0f * rb - 4300.0f * gb);
+
+    if (is_slashing) {
+        if (self->current_move == MOVE_SHIELD_BASH) {
+            r_shoulder_rx = (s16)(-4000.0f - swing_curve * 8500.0f);
+            r_shoulder_ry = (s16)(-2000.0f - swing_curve * 5500.0f);
 r_elbow_rx = -4000;
 } else {
 r_shoulder_rx = (s16)(2200.0f + swing_curve * 3500.0f);
@@ -660,7 +718,6 @@ cMtx_copy(mDoMtx_stack_c::get(), r_forearm_mtx);
 gx_draw_ellipsoid(r_forearm_mtx, 0.0f, 0.0f, 0.0f, 0, 0, 0, 3.7f, 3.7f, 3.7f, trim_r, trim_g, trim_b, a);
 gx_draw_sculpted_limb(r_forearm_mtx, 0.0f, -7.5f, 0.0f, 0, 0, 0, 4.0f, 4.0f, 3.8f, 3.8f, 3.5f, 3.5f, 7.5f, 14, 14, 20, a);
 gx_draw_ellipsoid(r_forearm_mtx, 0.0f, -16.5f, 0.2f, 0, 0, 0, 3.8f, 3.5f, 4.2f, 20, 20, 28, a);
-// Hylian Shield curvo em 3 painéis arqueados com emblema e borda metálica
 mDoMtx_stack_c::copy(r_forearm_mtx);
 mDoMtx_stack_c::transM(-3.8f, -8.5f, 4.2f);
 mDoMtx_stack_c::ZXYrotM(0, 6200, 0);
@@ -711,6 +768,7 @@ self->at_sph.Set(s_at_sph_src);
 self->at_sph.SetStts(&self->cc_stts);
 self->tg_sph.Set(s_tg_sph_src);
 self->tg_sph.SetStts(&self->cc_stts);
+self->tg_sph.SetTgNoHitMark(1);
 fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
 fopAcM_setCullSizeBox(self, -500.0f, -200.0f, -500.0f, 500.0f, 500.0f, 500.0f);
 fopAcM_setCullSizeFar(self, 10000.0f);
@@ -743,26 +801,26 @@ return count;
 }
 static CloneMoveType choose_clone_technique(int unlocked_skills) {
 if (unlocked_skills <= 0) {
-return (std::rand() % 4 == 0) ? MOVE_SHIELD_BASH : MOVE_BASIC_SLASH;
+int r = std::rand() % 10;
+if (r < 6) return MOVE_BASIC_SLASH;
+if (r < 8) return MOVE_JUMP_STRIKE;
+return MOVE_SHIELD_BASH;
 }
 int roll = std::rand() % 100;
-if (roll < 35) return MOVE_BASIC_SLASH;
-if (roll < 55 && unlocked_skills >= 2) return MOVE_SHIELD_BASH;
-if (roll < 73 && unlocked_skills >= 3) return MOVE_HELM_SPLITTER;
-if (roll < 89 && unlocked_skills >= 4) return MOVE_MORTAL_DRAW;
+if (roll < 30) return MOVE_BASIC_SLASH;
+if (roll < 48) return MOVE_JUMP_STRIKE;
+if (roll < 64 && unlocked_skills >= 2) return MOVE_SHIELD_BASH;
+if (roll < 80 && unlocked_skills >= 3) return MOVE_HELM_SPLITTER;
+if (roll < 92 && unlocked_skills >= 4) return MOVE_MORTAL_DRAW;
 if (unlocked_skills >= 7) return MOVE_GREAT_SPIN;
-return MOVE_BASIC_SLASH;
+return MOVE_JUMP_STRIKE;
 }
 static void* collect_targets_cb(void* actor_ptr, void* data) {
 fopAc_ac_c* actor = (fopAc_ac_c*)actor_ptr;
 if (!actor) return nullptr;
 daAlink_c* local_link = daAlink_getAlinkActorClass();
 if (!local_link || actor == local_link) return nullptr;
-for (int i = 0; i < MAX_CLONES; ++i) {
-if (g_clone_ids[i] != 0 && fopAcM_SearchByID(g_clone_ids[i]) == actor) {
-return nullptr;
-}
-}
+if (is_actor_one_of_our_clones(actor)) return nullptr;
 float dy = std::abs(actor->current.pos.y - local_link->current.pos.y);
 if (dy > 450.0f) return nullptr;
 TargetList* list = (TargetList*)data;
@@ -796,6 +854,31 @@ st.prev_pos_x = self->current.pos.x;
 st.prev_pos_z = self->current.pos.z;
 st.prev_yaw = self->shape_angle.y;
 }
+static void process_clone_incoming_hits(DarkCloneActor* self, daAlink_c* local_link) {
+if (!self->tg_sph.ChkTgHit()) return;
+fopAc_ac_c* attacker = self->tg_sph.GetTgHitAc();
+self->tg_sph.ClrTgHit();
+if (!attacker || attacker == local_link || is_actor_one_of_our_clones(attacker)) {
+return;
+}
+if (self->hurt_cooldown > 0) return;
+if (self->is_guarding) {
+self->hurt_cooldown = 12;
+if (local_link) local_link->seStartSystem(Z2SE_HIT_SHIELD_ATTACK);
+return;
+}
+int incoming_dmg = 4;
+cCcD_Obj* hit_obj = self->tg_sph.GetTgHitObj();
+if (hit_obj && hit_obj->GetAtAtp() > 0) {
+incoming_dmg = hit_obj->GetAtAtp();
+}
+self->hp = std::max(0, self->hp - incoming_dmg);
+self->hurt_cooldown = 38;
+self->attack_timer = 0;
+cXyz hit_pos(self->current.pos.x, self->current.pos.y + 85.0f, self->current.pos.z);
+dComIfGp_setHitMark(1, self, &hit_pos, &self->shape_angle, nullptr, 0);
+if (local_link) local_link->seStartSystem(Z2SE_HIT_SWORD);
+}
 static int clone_actor_execute(void* ptr) {
 DarkCloneActor* self = (DarkCloneActor*)ptr;
 daAlink_c* link = daAlink_getAlinkActorClass();
@@ -815,6 +898,7 @@ if (self->guard_timer > 0) {
 self->guard_timer--;
 if (self->guard_timer == 0) self->is_guarding = false;
 }
+process_clone_incoming_hits(self, link);
 self->is_moving = false;
 if (self->stunned_timer > 0) {
 self->stunned_timer--;
@@ -826,7 +910,7 @@ TargetList targets{};
 targets.count = 0;
 fopAcM_Search(collect_targets_cb, &targets);
 fopAc_ac_c* locked_actor = dComIfGp_getAttention()->LockonTarget(0);
-if (locked_actor && locked_actor != link && fopAcM_GetGroup(locked_actor) == fopAc_ENEMY_e) {
+if (locked_actor && locked_actor != link && !is_actor_one_of_our_clones(locked_actor) && fopAcM_GetGroup(locked_actor) == fopAc_ENEMY_e) {
 fopEn_enemy_c* locked_enemy = (fopEn_enemy_c*)locked_actor;
 if (!locked_enemy->checkDeadFlg() && targets.count < MAX_TARGETS) {
 bool already = false;
@@ -848,7 +932,7 @@ return fopAcM_searchActorDistanceXZ(link, a) < fopAcM_searchActorDistanceXZ(link
 }
 int unlocked_skills = get_unlocked_hidden_skills_count();
 int exact_player_damage = get_link_exact_sword_damage();
-bool is_slashing = (self->attack_timer > CLONE_ATTACK_COOLDOWN - 20);
+bool is_slashing = (self->attack_timer > CLONE_ATTACK_COOLDOWN - 22);
 if (targets.count > 0) {
 fopAc_ac_c* target = targets.items[self->slot_index % targets.count];
 float dx = target->current.pos.x - self->current.pos.x;
@@ -887,20 +971,31 @@ if (self->attack_timer > 0 && !self->is_guarding && (std::rand() % 100) < 20) {
 self->is_guarding = true;
 self->guard_timer = CLONE_GUARD_DURATION;
 }
-if (self->attack_timer == CLONE_ATTACK_COOLDOWN - 9 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
+if (self->attack_timer == CLONE_ATTACK_COOLDOWN - 12 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
 fopEn_enemy_c* enemy = (fopEn_enemy_c*)target;
 if (!enemy->checkDeadFlg()) {
+cXyz hit_pos(
+target->current.pos.x,
+target->current.pos.y + 65.0f,
+target->current.pos.z
+);
 if (self->current_move == MOVE_SHIELD_BASH) {
 enemy->onDownFlg();
 enemy->speedF = -24.0f;
 enemy->speed.y = 14.0f;
+dComIfGp_setHitMark(2, target, &hit_pos, &self->shape_angle, nullptr, 0);
 link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
 } else {
-if (enemy->health > 0) {
-enemy->health = std::max(0, enemy->health - exact_player_damage);
+int dmg = exact_player_damage;
+if (self->current_move == MOVE_HELM_SPLITTER || self->current_move == MOVE_JUMP_STRIKE) {
+dmg *= 2;
 }
-enemy->speedF = -16.0f;
-enemy->speed.y = 10.0f;
+if (enemy->health > 0) {
+enemy->health = std::max(0, enemy->health - dmg);
+}
+enemy->speedF = -18.0f;
+enemy->speed.y = 12.0f;
+dComIfGp_setHitMark(1, target, &hit_pos, &self->shape_angle, nullptr, 0);
 link->seStartSystem(Z2SE_HIT_SWORD);
 if (enemy->health == 0) enemy->onDownFlg();
 }
