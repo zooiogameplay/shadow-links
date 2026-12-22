@@ -369,7 +369,8 @@ mDoExt_modelEntryDL(piece);
 piece->setBaseTRMtx(saved_base);
 g_env_light.setLightTevColorType_MAJI(piece, orig_tev);
 }
-static void draw_all_link_submodels(daAlink_c* link, MtxP delta_mtx, dKy_tevstr_c* dark_tev, dKy_tevstr_c* orig_tev) {
+template 
+static void draw_optional_link_parts(T* link, MtxP delta_mtx, dKy_tevstr_c* dark_tev, dKy_tevstr_c* orig_tev) {
 if constexpr (requires { link->mpLinkHeadModel; }) {
 draw_link_piece_at(link->mpLinkHeadModel, delta_mtx, dark_tev, orig_tev);
 }
@@ -379,11 +380,8 @@ draw_link_piece_at(link->mpLinkHatModel, delta_mtx, dark_tev, orig_tev);
 if constexpr (requires { link->mpShieldModel; }) {
 draw_link_piece_at(link->mpShieldModel, delta_mtx, dark_tev, orig_tev);
 }
-if constexpr (requires { link->mpWoodShieldModel; }) {
-draw_link_piece_at(link->mpWoodShieldModel, delta_mtx, dark_tev, orig_tev);
-}
-if constexpr (requires { link->mpHylianShieldModel; }) {
-draw_link_piece_at(link->mpHylianShieldModel, delta_mtx, dark_tev, orig_tev);
+if constexpr (requires { link->mShieldModel; }) {
+draw_link_piece_at(link->mShieldModel, delta_mtx, dark_tev, orig_tev);
 }
 }
 static int clone_actor_draw(void* ptr) {
@@ -447,7 +445,7 @@ self->tevStr.TevColor.g = -90;
 self->tevStr.TevColor.b = -80;
 draw_link_piece_at(link->mpLinkModel, delta_mtx, &self->tevStr, &orig_tev);
 draw_link_piece_at(link->mpSwMModel, delta_mtx, &self->tevStr, &orig_tev);
-draw_all_link_submodels(link, delta_mtx, &self->tevStr, &orig_tev);
+draw_optional_link_parts(link, delta_mtx, &self->tevStr, &orig_tev);
 return 1;
 }
 static void spawn_real_clone_actor(daAlink_c* link) {
