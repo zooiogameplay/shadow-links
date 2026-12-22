@@ -3,9 +3,9 @@
 #include "mods/svc/log.hpp"
 
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
-#include "JSystem/J3DGraphBase/J3DDrawBuffer.h"
-#include "JSystem/J3DGraphBase/J3DPacket.h"
-#include "JSystem/J3DGraphBase/J3DSys.h"
+#include "JSystem/J3DGraphLoader/J3DModelLoader.h"
+#include "JSystem/JKernel/JKRDvdRipper.h"
+#include "JSystem/JKernel/JKRMemArchive.h"
 #include "d/actor/d_a_alink.h"
 #include "d/d_bg_s.h"
 #include "d/d_bg_s_gnd_chk.h"
@@ -16,8 +16,6 @@
 #include "m_Do/m_Do_controller_pad.h"
 #include "m_Do/m_Do_ext.h"
 #include "m_Do/m_Do_mtx.h"
-
-#include <dolphin/gx.h>
 
 #include <algorithm>
 #include <cmath>
@@ -43,9 +41,7 @@ static constexpr int CLONE_ATTACK_COOLDOWN = 30;
 static constexpr int CLONE_ROLL_DURATION = 16;
 static constexpr int CLONE_GUARD_DURATION = 22;
 
-static constexpr u16 JOINT_HEAD   = 4;
-static constexpr u16 JOINT_L_HAND = 15;
-static constexpr u16 JOINT_R_ARM  = 21;
+static constexpr u16 JOINT_HEAD = 4;
 
 enum CloneMoveType {
     MOVE_BASIC_SLASH = 0,
@@ -61,19 +57,10 @@ struct TargetList {
     int count;
 };
 
-struct DarkCloneActor;
-
-class CloneWeaponsPacket : public J3DPacket {
-public:
-    DarkCloneActor* owner = nullptr;
-    void draw() override;
-};
-
 struct DarkCloneActor : public fopAc_ac_c {
     J3DModel* body_model;
     J3DModel* sub_models[4];
     int sub_model_count;
-    CloneWeaponsPacket weapons_packet;
     dCcD_Stts cc_stts;
     dCcD_Sph at_sph;
     dCcD_Sph tg_sph;
@@ -97,9 +84,11 @@ static ActorId g_clone_ids[MAX_CLONES] = {0};
 static daAlink_c* g_last_link_instance = nullptr;
 static bool g_summon_btn_was_pressed = false;
 
-static request_of_phase_process_class g_darklnk_phase{};
-static bool g_darklnk_loaded = false;
-static bool g_darklnk_tried = false;
+static JKRMemArchive* g_darklnk_arc = nullptr;
+static J3DModelData* g_loaded_model_datas[8] = {nullptr};
+static int g_loaded_model_count = 0;
+static int g_loaded_body_idx = -1;
+static bool g_arc_init_attempted = false;
 
 static const dCcD_SrcSph s_at_sph_src = {
     {
@@ -163,76 +152,67 @@ static float resolve_ground_height(const cXyz& pos, float fallback_y) {
     return fallback_y;
 }
 
-static void gx_draw_box_mtx(
-    MtxP parent_mtx,
-    float ox, float oy, float oz,
-    s16 rx, s16 ry, s16 rz,
-    float top_hx, float top_hz,
-    float bot_hx, float bot_hz,
-    float hy,
-    u8 r, u8 g, u8 b
-) {
-    mDoMtx_stack_c::copy(parent_mtx);
-    mDoMtx_stack_c::transM(ox, oy, oz);
-    if (rx != 0 || ry != 0 || rz != 0) {
-        mDoMtx_stack_c::ZXYrotM(rx, ry, rz);
+static void ensure_darklnk_archive_loaded() {
+    if (g_arc_init_attempted) return;
+    g_arc_init_attempted = true;
+
+    // Carrega e descompacta (Yaz0 -> RARC) direto do VFS do Dusklight sem passar pela tabela antiga da ISO
+    void* raw_arc = JKRDvdToMainRam("/res/Object/DarkLnk.arc", nullptr, EXPAND_SWITCH_UNKNOWN1, 0, nullptr, JKRDvdRipper::ALLOC_DIRECTION_FORWARD, 0, nullptr, nullptr);
+    if (!raw_arc) {
+        raw_arc = JKRDvdToMainRam("res/Object/DarkLnk.arc", nullptr, EXPAND_SWITCH_UNKNOWN1, 0, nullptr, JKRDvdRipper::ALLOC_DIRECTION_FORWARD, 0, nullptr, nullptr);
     }
-    Mtx mv;
-    cMtx_concat(j3dSys.getViewMtx(), mDoMtx_stack_c::get(), mv);
-    GXLoadPosMtxImm(mv, GX_PNMTX0);
 
-    GXSetChanMatColor(GX_COLOR0A0, GXColor{r, g, b, 255});
-    GXBegin(GX_QUADS, GX_VTXFMT0, 24);
-    GXPosition3f32(-top_hx,  hy,  top_hz); GXPosition3f32( top_hx,  hy,  top_hz);
-    GXPosition3f32( bot_hx, -hy,  bot_hz); GXPosition3f32(-bot_hx, -hy,  bot_hz);
-    GXPosition3f32( top_hx,  hy, -top_hz); GXPosition3f32(-top_hx,  hy, -top_hz);
-    GXPosition3f32(-bot_hx, -hy, -bot_hz); GXPosition3f32( bot_hx, -hy, -bot_hz);
-    GXPosition3f32(-top_hx,  hy, -top_hz); GXPosition3f32(-top_hx,  hy,  top_hz);
-    GXPosition3f32(-bot_hx, -hy,  bot_hz); GXPosition3f32(-bot_hx, -hy, -bot_hz);
-    GXPosition3f32( top_hx,  hy,  top_hz); GXPosition3f32( top_hx,  hy, -top_hz);
-    GXPosition3f32( bot_hx, -hy, -bot_hz); GXPosition3f32( bot_hx, -hy,  bot_hz);
-    GXPosition3f32(-top_hx,  hy, -top_hz); GXPosition3f32( top_hx,  hy, -top_hz);
-    GXPosition3f32( top_hx,  hy,  top_hz); GXPosition3f32(-top_hx,  hy,  top_hz);
-    GXPosition3f32(-bot_hx, -hy,  bot_hz); GXPosition3f32( bot_hx, -hy,  bot_hz);
-    GXPosition3f32( bot_hx, -hy, -bot_hz); GXPosition3f32(-bot_hx, -hy, -bot_hz);
-    GXEnd();
-}
+    if (!raw_arc) {
+        mods::log::error("DkClone: Nao foi possivel abrir /res/Object/DarkLnk.arc via JKRDvdToMainRam");
+        return;
+    }
 
-void CloneWeaponsPacket::draw() {
-    DarkCloneActor* self = owner;
-    if (!self || !self->body_model) return;
+    g_darklnk_arc = new JKRMemArchive(raw_arc, 0, JKRMEMBREAK_FLAG_UNKNOWN1);
+    if (!g_darklnk_arc) return;
 
-    GXClearVtxDesc();
-    GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
-    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
-    GXSetNumChans(1);
-    GXSetChanCtrl(GX_COLOR0A0, GX_FALSE, GX_SRC_REG, GX_SRC_REG, 0, GX_DF_NONE, GX_AF_NONE);
-    GXSetNumTexGens(0);
-    GXSetNumTevStages(1);
-    GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
-    GXSetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
-    GXSetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
-    GXSetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
-    GXSetCullMode(GX_CULL_NONE);
-    GXSetCurrentMtx(GX_PNMTX0);
+    u16 max_joints = 0;
+    const char* candidate_names[] = {
+        "body.bmd", "face.bmd", "hands.bmd", "head.bmd",
+        "/body.bmd", "/face.bmd", "/hands.bmd", "/head.bmd",
+        "bmdr/body.bmd", "bmdr/face.bmd", "bmdr/hands.bmd", "bmdr/head.bmd",
+        "bmdv/body.bmd", "bmdv/face.bmd", "bmdv/hands.bmd", "bmdv/head.bmd"
+    };
 
-    u16 jnum = self->body_model->getModelData()->getJointNum();
-    u16 lh_idx = (JOINT_L_HAND < jnum) ? JOINT_L_HAND : 0;
-    u16 ra_idx = (JOINT_R_ARM < jnum) ? JOINT_R_ARM : 0;
+    for (const char* name : candidate_names) {
+        if (g_loaded_model_count >= 8) break;
+        void* bmd_bytes = g_darklnk_arc->getResource(name);
+        if (!bmd_bytes) continue;
 
-    MtxP l_hand = self->body_model->getAnmMtx(lh_idx);
-    gx_draw_box_mtx(l_hand, 0.0f, 0.0f, -8.0f, 0, 0, 0, 1.8f, 7.0f, 1.8f, 7.0f, 1.8f, 24, 20, 42);
-    gx_draw_box_mtx(l_hand, 0.0f, 0.0f,  1.0f, 0, 0, 0, 10.5f, 2.2f, 10.5f, 2.2f, 2.4f, 48, 44, 76);
-    gx_draw_box_mtx(l_hand, 0.0f, 0.0f, 32.0f, 0, 0, 0, 2.5f, 29.0f, 2.5f, 29.0f, 1.3f, 135, 45, 210);
-    gx_draw_box_mtx(l_hand, 0.0f, 0.0f, 66.0f, 0, 0, 0, 0.2f, 5.5f, 2.5f, 5.5f, 1.1f, 175, 70, 245);
+        J3DModelData* md = J3DModelLoaderDataBase::load(bmd_bytes, 0x00240030);
+        if (!md) continue;
 
-    MtxP r_arm = self->body_model->getAnmMtx(ra_idx);
-    gx_draw_box_mtx(r_arm, -4.0f, 4.0f, 2.0f, 0, 6200, 0, 13.5f, 1.8f, 15.2f, 1.8f, 12.0f, 22, 28, 48);
-    gx_draw_box_mtx(r_arm, -4.0f, -14.0f, 2.0f, 0, 6200, 0, 15.2f, 1.8f, 3.5f, 1.8f, 11.0f, 22, 28, 48);
-    gx_draw_box_mtx(r_arm, -4.0f, -3.0f, 4.0f, 0, 6200, 0, 4.6f, 0.6f, 4.6f, 0.6f, 5.6f, 120, 35, 55);
+        u16 jnum = md->getJointNum();
+        if (jnum > max_joints) {
+            max_joints = jnum;
+            g_loaded_body_idx = g_loaded_model_count;
+        }
+        g_loaded_model_datas[g_loaded_model_count++] = md;
+    }
 
-    j3dSys.reinitGX();
-    GXSetNumIndStages(0);
+    // Caso os arquivos tenham outros nomes dentro do RARC, varre por indice 0..15
+    if (g_loaded_model_count == 0) {
+        for (u16 idx = 0; idx < 16 && g_loaded_model_count < 8; ++idx) {
+            void* bmd_bytes = g_darklnk_arc->getIdxResource(idx);
+            if (!bmd_bytes) continue;
+
+            J3DModelData* md = J3DModelLoaderDataBase::load(bmd_bytes, 0x00240030);
+            if (!md) continue;
+
+            u16 jnum = md->getJointNum();
+            if (jnum > max_joints) {
+                max_joints = jnum;
+                g_loaded_body_idx = g_loaded_model_count;
+            }
+            g_loaded_model_datas[g_loaded_model_count++] = md;
+        }
+    }
+
+    mods::log::info("DkClone: DarkLnk.arc montado! Modelos carregados: {} (body_idx={})", g_loaded_model_count, g_loaded_body_idx);
 }
 
 static int clone_create_heap(fopAc_ac_c* actor_ptr) {
@@ -241,44 +221,18 @@ static int clone_create_heap(fopAc_ac_c* actor_ptr) {
     self->sub_model_count = 0;
     for (int i = 0; i < 4; ++i) self->sub_models[i] = nullptr;
 
-    J3DModelData* found_datas[8] = {nullptr};
-    int found_count = 0;
-    int body_idx = -1;
-    u16 max_joints = 0;
+    if (g_loaded_model_count == 0 || g_loaded_body_idx < 0) return 0;
 
-    // Descobre automaticamente todos os .bmd dentro do DarkLnk.arc (indices 0 a 15)
-    for (int idx = 0; idx < 16 && found_count < 8; ++idx) {
-        void* res = dComIfG_getObjectRes("DarkLnk", idx);
-        if (!res) continue;
-
-        J3DModelData* md = (J3DModelData*)res;
-        u16 jnum = md->getJointNum();
-        if (jnum > 0 && jnum < 256) {
-            if (jnum > max_joints) {
-                max_joints = jnum;
-                body_idx = found_count;
-            }
-            found_datas[found_count++] = md;
-        }
-    }
-
-    if (found_count == 0 || body_idx < 0) {
-        mods::log::error("DkClone: Nenhum J3DModelData valido encontrado dentro de DarkLnk.arc!");
-        return 0;
-    }
-
-    self->body_model = mDoExt_J3DModel__create(found_datas[body_idx], 0x80000, 0x11000284);
+    self->body_model = mDoExt_J3DModel__create(g_loaded_model_datas[g_loaded_body_idx], 0x80000, 0x11000284);
     if (!self->body_model) return 0;
 
-    for (int i = 0; i < found_count && self->sub_model_count < 4; ++i) {
-        if (i == body_idx) continue;
-        J3DModel* sub = mDoExt_J3DModel__create(found_datas[i], 0x80000, 0x11000084);
+    for (int i = 0; i < g_loaded_model_count && self->sub_model_count < 4; ++i) {
+        if (i == g_loaded_body_idx) continue;
+        J3DModel* sub = mDoExt_J3DModel__create(g_loaded_model_datas[i], 0x80000, 0x11000084);
         if (sub) {
             self->sub_models[self->sub_model_count++] = sub;
         }
     }
-
-    mods::log::info("DkClone: Carregado body (juntas={}) + {} submodelos do DarkLnk.arc!", max_joints, self->sub_model_count);
     return 1;
 }
 
@@ -286,51 +240,49 @@ static int clone_actor_create(void* ptr) {
     DarkCloneActor* self = (DarkCloneActor*)ptr;
     fopAcM_ct(self, DarkCloneActor);
 
-    if (!g_darklnk_loaded) {
-        int st = dComIfG_resLoad(&g_darklnk_phase, "DarkLnk");
-        if (st != cPhs_COMPLEATE_e) {
-            return st;
-        }
-        g_darklnk_loaded = true;
-    }
+    ensure_darklnk_archive_loaded();
 
     if (!fopAcM_entrySolidHeap(self, clone_create_heap, 0xA0000)) {
-        mods::log::error("DkClone: Falha ao criar J3DModels do DarkLnk.arc");
         return cPhs_ERROR_e;
     }
 
-    new (&self->weapons_packet) CloneWeaponsPacket();
-self->weapons_packet.owner = self;
-self->slot_index = (int)(fopAcM_GetParam(self) & 0xFF);
-self->hp = CLONE_MAX_HP;
-self->attack_timer = 0;
-self->roll_timer = 0;
-self->roll_cooldown = 0;
-self->guard_timer = 0;
-self->hurt_cooldown = 0;
-self->anim_tick = 0;
-self->walk_cycle = (float)self->slot_index * 1.15f;
-self->is_guarding = false;
-self->is_moving = false;
-self->current_move = MOVE_BASIC_SLASH;
-self->current.pos.y = resolve_ground_height(self->current.pos, self->current.pos.y);
-self->cc_stts.Init(100, 0xFF, self);
-self->at_sph.Set(s_at_sph_src);
-self->at_sph.SetStts(&self->cc_stts);
-self->tg_sph.Set(s_tg_sph_src);
-self->tg_sph.SetStts(&self->cc_stts);
-fopAcM_SetMtx(self, self->body_model->getBaseTRMtx());
-fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
-fopAcM_setCullSizeBox(self, -500.0f, -200.0f, -500.0f, 500.0f, 500.0f, 500.0f);
-fopAcM_setCullSizeFar(self, 10000.0f);
-return cPhs_COMPLEATE_e;
+    self->slot_index = (int)(fopAcM_GetParam(self) & 0xFF);
+    self->hp = CLONE_MAX_HP;
+    self->attack_timer = 0;
+    self->roll_timer = 0;
+    self->roll_cooldown = 0;
+    self->guard_timer = 0;
+    self->hurt_cooldown = 0;
+    self->anim_tick = 0;
+    self->walk_cycle = (float)self->slot_index * 1.15f;
+    self->is_guarding = false;
+    self->is_moving = false;
+    self->current_move = MOVE_BASIC_SLASH;
+
+    self->current.pos.y = resolve_ground_height(self->current.pos, self->current.pos.y);
+
+    self->cc_stts.Init(100, 0xFF, self);
+    self->at_sph.Set(s_at_sph_src);
+    self->at_sph.SetStts(&self->cc_stts);
+    self->tg_sph.Set(s_tg_sph_src);
+    self->tg_sph.SetStts(&self->cc_stts);
+
+    fopAcM_SetMtx(self, self->body_model->getBaseTRMtx());
+    fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
+    fopAcM_setCullSizeBox(self, -500.0f, -200.0f, -500.0f, 500.0f, 500.0f, 500.0f);
+    fopAcM_setCullSizeFar(self, 10000.0f);
+
+    return cPhs_COMPLEATE_e;
 }
+
 static int clone_actor_is_delete(void*) {
-return 1;
+    return 1;
 }
+
 static int clone_actor_delete(void*) {
-return 1;
-}static int get_link_exact_sword_damage() {
+    return 1;
+}
+static int get_link_exact_sword_damage() {
     u16 sword = dComIfGs_getSelectEquipSword();
     if (sword == dItemNo_LIGHT_SWORD_e) return 4;
     if (sword == dItemNo_MASTER_SWORD_e) return 2;
@@ -345,7 +297,7 @@ static bool is_summon_button_pressed() {
 
 static int get_unlocked_hidden_skills_count() {
     int count = 0;
-    static const u16 skill_bits[7] = {0x2904, 0x2908, 0x2910, 0x2920, 0x2940, 0x2980, 0x2A01};
+    static const u16 skill_bits = {0x2904, 0x2908, 0x2910, 0x2920, 0x2940, 0x2980, 0x2A01};
     for (int i = 0; i < 7; ++i) {
         if (dComIfGs_isEventBit(skill_bits[i])) count++;
     }
@@ -566,7 +518,8 @@ static int clone_actor_execute(void* ptr) {
         }
     }
 
-    float target_ground_y = resolve_ground_height(self->current.pos, link->current.pos.y);self->current.pos.y += (target_ground_y - self->current.pos.y) * 0.45f;
+    float target_ground_y = resolve_ground_height(self->current.pos, link->current.pos.y);
+self->current.pos.y += (target_ground_y - self->current.pos.y) * 0.45f;
 if (self->is_moving) self->walk_cycle += 0.34f;
 if (self->body_model) {
 s16 render_yaw = self->shape_angle.y;
@@ -662,7 +615,6 @@ cMtx_copy(head_mtx, sub->getAnmMtx(j));
 g_env_light.setLightTevColorType_MAJI(sub, &self->tevStr);
 mDoExt_modelEntryDL(sub);
 }
-j3dSys.getDrawBuffer(1)->entryImm(&self->weapons_packet, 0x7F);
 return 1;
 }
 static void spawn_real_clone_actor(daAlink_c* link) {
@@ -741,17 +693,6 @@ if (link != g_last_link_instance) {
 clear_all_active_clones();
 g_last_link_instance = link;
 }
-// Pre-carrega o DarkLnk.arc assim que o jogo entra na fase
-if (!g_darklnk_loaded) {
-int st = dComIfG_resLoad(&g_darklnk_phase, "DarkLnk");
-if (st == cPhs_COMPLEATE_e) {
-g_darklnk_loaded = true;
-mods::log::info("DkClone: DarkLnk.arc pre-carregado com sucesso!");
-} else if (st == cPhs_ERROR_e && !g_darklnk_tried) {
-g_darklnk_tried = true;
-mods::log::error("DkClone: Erro ao carregar DarkLnk.arc do res/Object/!");
-}
-}
 bool pressed_now = is_summon_button_pressed();
 if (pressed_now && !g_summon_btn_was_pressed) {
 spawn_real_clone_actor(link);
@@ -761,10 +702,6 @@ return MOD_OK;
 }
 MOD_EXPORT ModResult mod_shutdown(ModError*) {
 clear_all_active_clones();
-if (g_darklnk_loaded) {
-dComIfG_resDelete(&g_darklnk_phase, "DarkLnk");
-g_darklnk_loaded = false;
-}
 if (svc_actor && g_clone_actor_handle != 0) {
 svc_actor->unregister_actor(mod_ctx, g_clone_actor_handle);
 g_clone_actor_handle = 0;
