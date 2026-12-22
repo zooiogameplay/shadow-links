@@ -2,10 +2,8 @@
 #include "mods/svc/actor.h"
 #include "mods/svc/hook.hpp"
 #include "mods/svc/log.hpp"
-#include "mods/svc/resource.h"
 
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
-#include "JSystem/J3DGraphLoader/J3DModelLoader.h"
 #include "d/actor/d_a_alink.h"
 #include "d/d_com_inf_game.h"
 #include "d/d_kankyo.h"
@@ -25,7 +23,6 @@ DEFINE_MOD();
 IMPORT_SERVICE(LogService, svc_log);
 IMPORT_SERVICE(HookService, svc_hook);
 IMPORT_SERVICE(ActorService, svc_actor);
-IMPORT_SERVICE(ResourceService, svc_resource);
 
 static constexpr int MAX_CLONES = 7;
 static constexpr int CLONE_HEARTS = 16;
@@ -64,10 +61,6 @@ struct DarkCloneActor : public fopAc_ac_c {
     CloneMoveType current_move;
     Mtx actor_mtx;
 
-    J3DModel* body_mdl;
-    J3DModel* head_mdl;
-    J3DModel* face_mdl;
-    J3DModel* hand_mdl;
     J3DModel* sword_mdl;
     J3DModel* sheath_mdl;
     J3DModel* shield_mdl;
@@ -78,12 +71,6 @@ static ActorHandle g_clone_actor_handle = 0;
 static ActorId g_clone_ids[MAX_CLONES] = {0};
 static daAlink_c* g_last_link_instance = nullptr;
 static bool g_c_left_was_pressed = false;
-
-static J3DModelData* g_dark_body_data = nullptr;
-static J3DModelData* g_dark_head_data = nullptr;
-static J3DModelData* g_dark_face_data = nullptr;
-static J3DModelData* g_dark_hand_data = nullptr;
-static bool g_dark_models_probed = false;
 
 DEFINE_HOOK(&daAlink_c::execute, LinkExecute);
 
@@ -99,56 +86,10 @@ static void clear_all_active_clones() {
     }
 }
 
-static J3DModelData* load_bmd_from_mod_res(const char* name_a, const char* name_b) {
-    if (!svc_resource) return nullptr;
-    const char* chosen = nullptr;
-    if (svc_resource->file_exists(mod_ctx, name_a)) {
-        chosen = name_a;
-    } else if (svc_resource->file_exists(mod_ctx, name_b)) {
-        chosen = name_b;
-    } else {
-        return nullptr;
-    }
-
-    ResourceBuffer buf = RESOURCE_BUFFER_INIT;
-    if (svc_resource->load(mod_ctx, chosen, &buf) != MOD_OK || !buf.data || buf.size == 0) {
-        return nullptr;
-    }
-
-    u8* raw = new u8[buf.size + 64];
-    uintptr_t addr = reinterpret_cast<uintptr_t>(raw);
-    void* aligned_copy = reinterpret_cast<void*>((addr + 31) & ~static_cast<uintptr_t>(31));
-    std::memcpy(aligned_copy, buf.data, buf.size);
-    svc_resource->free(mod_ctx, &buf);
-
-    J3DModelData* model_data = J3DModelLoaderDataBase::load(aligned_copy, 0x240000);
-    if (!model_data) {
-        model_data = J3DModelLoaderDataBase::load(aligned_copy, 0x04000000);
-    }
-    return model_data;
-}
-
-static void ensure_dark_link_res_loaded() {
-    if (g_dark_models_probed) return;
-    g_dark_models_probed = true;
-
-    g_dark_body_data = load_bmd_from_mod_res("dark_body.bmd", "resdark_body.bmd");
-    g_dark_head_data = load_bmd_from_mod_res("dark_head.bmd", "resdark_head.bmd");
-    g_dark_face_data = load_bmd_from_mod_res("dark_face.bmd", "resdark_face.bmd");
-    g_dark_hand_data = load_bmd_from_mod_res("dark_hand.bmd", "resdark_hand.bmd");
-}
-
 static int clone_solid_heap_cb(fopAc_ac_c* base_actor) {
     auto* self = static_cast<DarkCloneActor*>(base_actor);
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link) return 0;
-
-    J3DModelData* body_src = g_dark_body_data ? g_dark_body_data : (link->mpLinkModel ? link->mpLinkModel->getModelData() : nullptr);
-
-    if (body_src) self->body_mdl = mDoExt_J3DModel__create(body_src, 0x80000, 0x11000084);
-    if (g_dark_head_data) self->head_mdl = mDoExt_J3DModel__create(g_dark_head_data, 0x80000, 0x11000084);
-    if (g_dark_face_data) self->face_mdl = mDoExt_J3DModel__create(g_dark_face_data, 0x80000, 0x11000084);
-    if (g_dark_hand_data) self->hand_mdl = mDoExt_J3DModel__create(g_dark_hand_data, 0x80000, 0x11000084);
 
     if (link->mSwordModel && link->mSwordModel->getModelData()) {
         self->sword_mdl = mDoExt_J3DModel__create(link->mSwordModel->getModelData(), 0x80000, 0x11000084);
@@ -167,8 +108,6 @@ static int clone_actor_create(void* ptr) {
     auto* self = static_cast<DarkCloneActor*>(ptr);
     fopAcM_ct(self, DarkCloneActor);
 
-    ensure_dark_link_res_loaded();
-
     self->slot_index = static_cast<int>(fopAcM_GetParam(self) & 0xFF);
     self->hp = CLONE_MAX_HP;
     self->attack_timer = 0;
@@ -182,15 +121,11 @@ static int clone_actor_create(void* ptr) {
     self->is_moving = false;
     self->current_move = MOVE_BASIC_SLASH;
 
-    self->body_mdl = nullptr;
-    self->head_mdl = nullptr;
-    self->face_mdl = nullptr;
-    self->hand_mdl = nullptr;
     self->sword_mdl = nullptr;
     self->sheath_mdl = nullptr;
     self->shield_mdl = nullptr;
 
-    if (!fopAcM_entrySolidHeap(self, clone_solid_heap_cb, 0x180000)) {
+    if (!fopAcM_entrySolidHeap(self, clone_solid_heap_cb, 0x80000)) {
         return cPhs_ERROR_e;
     }
 
@@ -275,7 +210,6 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
 
     return nullptr;
 }
-
 static int clone_actor_execute(void* ptr) {
     auto* self = static_cast<DarkCloneActor*>(ptr);
     daAlink_c* link = daAlink_getAlinkActorClass();
@@ -448,14 +382,6 @@ static int clone_actor_execute(void* ptr) {
     return 1;
 }
 
-static void draw_skinned_piece(J3DModel* mdl, MtxP mtx, dKy_tevstr_c* tev) {
-    if (!mdl) return;
-    mdl->setBaseTRMtx(mtx);
-    mdl->calc();
-    g_env_light.setLightTevColorType_MAJI(mdl, tev);
-    mDoExt_modelUpdateDL(mdl);
-}
-
 static int clone_actor_draw(void* ptr) {
     auto* self = static_cast<DarkCloneActor*>(ptr);
     daAlink_c* link = daAlink_getAlinkActorClass();
@@ -510,16 +436,13 @@ static int clone_actor_draw(void* ptr) {
     mDoMtx_stack_c::transS(rx, self->current.pos.y + y_offset, rz);
     mDoMtx_stack_c::YrotM(render_angle);
     if (pitch_x != 0) mDoMtx_stack_c::XrotM(pitch_x);
+    if (wobble_z != 0) mDoMtx_stack_c::ZrotM(wobble_z);
 
-if (wobble_z != 0) mDoMtx_stack_c::ZrotM(wobble_z);
-MTXCopy(mDoMtx_stack_c::get(), self->actor_mtx);
-draw_skinned_piece(self->body_mdl, self->actor_mtx, &self->tevStr);
-draw_skinned_piece(self->face_mdl, self->actor_mtx, &self->tevStr);
-draw_skinned_piece(self->hand_mdl, self->actor_mtx, &self->tevStr);
-draw_skinned_piece(self->head_mdl, self->actor_mtx, &self->tevStr);
-if (self->sword_mdl) {
-mDoMtx_stack_c::copy(self->actor_mtx);
-if (is_slashing && self->current_move != MOVE_SHIELD_BASH) {
+    MTXCopy(mDoMtx_stack_c::get(), self->actor_mtx);
+
+    if (self->sword_mdl) {
+        mDoMtx_stack_c::copy(self->actor_mtx);
+        if (is_slashing && self->current_move != MOVE_SHIELD_BASH) {
 s16 swing_yaw = (s16)((0.5f - slash_progress) * 24000.0f);
 mDoMtx_stack_c::YrotM(swing_yaw);
 mDoMtx_stack_c::transM(-10.0f, 75.0f, 55.0f);
