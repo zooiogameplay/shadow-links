@@ -240,7 +240,6 @@ static void render_shadow_clone_body(DarkCloneActor* self) {
 
     csXyz ang(0, render_angle, 0);
 
-    // Silhueta humanoide feita com partículas residentes do Common.arc (0x0010, 0x000D, 0x0001)
     cXyz feet_pos{base.x, base.y + 15.0f, base.z};
     cXyz waist_pos{base.x, base.y + 55.0f, base.z};
     cXyz chest_pos{base.x, base.y + 95.0f, base.z};
@@ -255,7 +254,6 @@ static void render_shadow_clone_body(DarkCloneActor* self) {
     dComIfGp_particle_set(0x000D, &chest_pos, &ang, &core_scale);
     dComIfGp_particle_set(0x000D, &head_pos, &ang, &core_scale);
 
-    // Olhos luminosos
     cXyz left_eye{
         head_pos.x + fwd_x * 16.0f - right_x * 5.0f,
         head_pos.y + 4.0f,
@@ -270,7 +268,6 @@ static void render_shadow_clone_body(DarkCloneActor* self) {
     dComIfGp_particle_set(0x0001, &left_eye, &ang, &eye_scale);
     dComIfGp_particle_set(0x0001, &right_eye, &ang, &eye_scale);
 
-    // Lâmina da espada
     float sword_angle_offset = is_slashing ? (-1.2f + slash_progress * 2.4f) : -0.35f;
     float sw_x = std::sin(sword_angle_offset) * right_x + std::cos(sword_angle_offset) * fwd_x;
     float sw_z = std::sin(sword_angle_offset) * right_z + std::cos(sword_angle_offset) * fwd_z;
@@ -304,10 +301,11 @@ static int clone_actor_execute(void* ptr) {
     if (self->roll_cooldown > 0) self->roll_cooldown--;
     if (self->hurt_cooldown > 0) self->hurt_cooldown--;
     if (self->guard_timer > 0) {
-self->guard_timer--;
-if (self->guard_timer == 0) self->is_guarding = false;
-}
-self->is_moving = false;
+        self->guard_timer--;
+        if (self->guard_timer == 0) self->is_guarding = false;
+    }
+
+    self->is_moving = false;
 self->current.pos.y = link->current.pos.y;
 if (self->stunned_timer > 0) {
 self->stunned_timer--;
@@ -451,13 +449,18 @@ float side_sign = (slot % 2 == 0) ? 1.0f : -1.0f;
 float side_dist = 110.0f + 55.0f * (float)(slot / 2);
 float back_dist = -45.0f * (float)(slot / 2);
 s16 side_angle = link->shape_angle.y + 0x4000;
+cXyz spawn_pos{
+link->current.pos.x + (side_sign * side_dist * cM_ssin(side_angle)) + (back_dist * cM_ssin(link->shape_angle.y)),
+link->current.pos.y,
+link->current.pos.z + (side_sign * side_dist * cM_scos(side_angle)) + (back_dist * cM_scos(link->shape_angle.y))
+};
 ActorSpawnParams params{};
 params.parameters = static_cast<uint32_t>(slot);
 params.argument = 0;
 params.room_num = fopAcM_GetRoomNo(link);
-params.position.x = link->current.pos.x + (side_sign * side_dist * cM_ssin(side_angle)) + (back_dist * cM_ssin(link->shape_angle.y));
-params.position.y = link->current.pos.y;
-params.position.z = link->current.pos.z + (side_sign * side_dist * cM_scos(side_angle)) + (back_dist * cM_scos(link->shape_angle.y));
+params.position.x = spawn_pos.x;
+params.position.y = spawn_pos.y;
+params.position.z = spawn_pos.z;
 params.angle.x = 0;
 params.angle.y = link->shape_angle.y;
 params.angle.z = 0;
@@ -470,8 +473,8 @@ g_clone_ids[slot] = new_id;
 link->seStartSystem(Z2SE_SY_CURSOR_OK);
 csXyz burst_ang(0, link->shape_angle.y, 0);
 cXyz burst_scale(1.2f, 1.2f, 1.2f);
-dComIfGp_particle_set(0x0010, &params.position, &burst_ang, &burst_scale);
-mods::log::info("DkClone: Clone {} invocado em ({}, {}, {})", slot, params.position.x, params.position.y, params.position.z);
+dComIfGp_particle_set(0x0010, &spawn_pos, &burst_ang, &burst_scale);
+mods::log::info("DkClone: Clone {} invocado em ({}, {}, {})", slot, spawn_pos.x, spawn_pos.y, spawn_pos.z);
 }
 }
 extern "C" {
