@@ -110,8 +110,11 @@ struct DarkCloneActor : public fopAc_ac_c {
     u16 jnt_pod;
     u16 jnt_weapon_l;
     u16 jnt_shield_arm;
+    u16 jnt_shield_back;
     bool has_dedicated_pod;
     bool has_dedicated_weapon_l;
+    bool has_dedicated_shield_arm;
+    bool has_dedicated_shield_back;
     bool bck_ready;
     bool models_initialized;
     dCcD_Stts cc_stts;
@@ -235,8 +238,11 @@ static void resolve_clone_skeleton_joints(DarkCloneActor* self) {
     self->jnt_pod = 3;
     self->jnt_weapon_l = 15;
     self->jnt_shield_arm = 20;
+    self->jnt_shield_back = 3;
     self->has_dedicated_pod = false;
     self->has_dedicated_weapon_l = false;
+    self->has_dedicated_shield_arm = false;
+    self->has_dedicated_shield_back = false;
 
     if (!master || !master->getModelData()) return;
     J3DModelData* md = master->getModelData();
@@ -269,9 +275,27 @@ static void resolve_clone_skeleton_joints(DarkCloneActor* self) {
         if (idx_hl >= 0 && idx_hl < jnum) self->jnt_weapon_l = (u16)idx_hl;
     }
 
-    int idx_shd = find_joint_index_by_name(md, "armR2");
-    if (idx_shd < 0) idx_shd = find_joint_index_by_name(md, "handR");
-    if (idx_shd >= 0 && idx_shd < jnum) self->jnt_shield_arm = (u16)idx_shd;
+    // Junta nativa do escudo no antebraco direito ('shield' ou 'weaponR')
+    int idx_shd_arm = find_joint_index_by_name(md, "shield");
+    if (idx_shd_arm < 0) idx_shd_arm = find_joint_index_by_name(md, "weaponR");
+    if (idx_shd_arm >= 0 && idx_shd_arm < jnum) {
+        self->jnt_shield_arm = (u16)idx_shd_arm;
+        self->has_dedicated_shield_arm = true;
+    } else {
+        int idx_ar2 = find_joint_index_by_name(md, "armR2");
+        if (idx_ar2 < 0) idx_ar2 = find_joint_index_by_name(md, "handR");
+        if (idx_ar2 >= 0 && idx_ar2 < jnum) self->jnt_shield_arm = (u16)idx_ar2;
+    }
+
+    // Junta nativa do escudo nas costas ('back' ou 'shieldBack')
+    int idx_shd_back = find_joint_index_by_name(md, "back");
+    if (idx_shd_back < 0) idx_shd_back = find_joint_index_by_name(md, "shieldBack");
+    if (idx_shd_back >= 0 && idx_shd_back < jnum) {
+        self->jnt_shield_back = (u16)idx_shd_back;
+        self->has_dedicated_shield_back = true;
+    } else {
+        self->jnt_shield_back = self->jnt_pod;
+    }
 }
 
 static J3DModelData* find_bmd_in_arc(const char* arc_name, const char* name_a, const char* name_b, const char* name_c) {
@@ -296,28 +320,26 @@ static J3DAnmTransform* get_rarc_bck_direct(const char* name_a, const char* name
         std::snprintf(buf_up, sizeof(buf_up), "BCK/%s", raw_names[n]);
         const char* candidates[3] = {raw_names[n], buf_low, buf_up};
         for (int c = 0; c < 3; ++c) {
-            void* res = dComIfG_getObjectRes(CUSTOM_ARC_NAME, candidates[c]);
-            if (res) {
-                J3DAnmTransform* anm = (J3DAnmTransform*)res;
-                if (anm->getFrameMax() > 0 && anm->getFrameMax() < 10000) {
-                    return anm;
-                }
-            }
-        }
-    }
-    return nullptr;
+void* res = dComIfG_getObjectRes(CUSTOM_ARC_NAME, candidates[c]);
+if (res) {
+J3DAnmTransform* anm = (J3DAnmTransform*)res;
+if (anm->getFrameMax() > 0 && anm->getFrameMax() < 10000) {
+return anm;
 }
-
+}
+}
+}
+return nullptr;
+}
 static void init_clone_bck_animations(DarkCloneActor* self) {
-    self->bck_ready = false;
-    for (int i = 0; i < ANIM_COUNT; ++i) self->cached_bcks[i] = nullptr;
-
-    self->cached_bcks[ANIM_IDLE_ARMED]      = get_rarc_bck_direct("waits.bck", "waitst.bck");
-    self->cached_bcks[ANIM_IDLE_UNARMED]    = get_rarc_bck_direct("waitb.bck", "waitf.bck", "waitd.bck");
-    self->cached_bcks[ANIM_WALK_UNARMED]    = get_rarc_bck_direct("dasha.bck", "walks.bck", "dashb.bck");
-    self->cached_bcks[ANIM_WALK_ARMED]      = get_rarc_bck_direct("walks.bck", "dashs.bck");
-    self->cached_bcks[ANIM_RUN_ARMED]       = get_rarc_bck_direct("dashs.bck", "walks.bck");
-    self->cached_bcks[ANIM_RUN_UNARMED]     = get_rarc_bck_direct("dashb.bck", "dasha.bck", "walks.bck");
+self->bck_ready = false;
+for (int i = 0; i < ANIM_COUNT; ++i) self->cached_bcks[i] = nullptr;
+self->cached_bcks[ANIM_IDLE_ARMED]      = get_rarc_bck_direct("waits.bck", "waitst.bck");
+self->cached_bcks[ANIM_IDLE_UNARMED]    = get_rarc_bck_direct("waitb.bck", "waitf.bck", "waitd.bck");
+self->cached_bcks[ANIM_WALK_UNARMED]    = get_rarc_bck_direct("dasha.bck", "walks.bck", "dashb.bck");
+self->cached_bcks[ANIM_WALK_ARMED]      = get_rarc_bck_direct("walks.bck", "dashs.bck");
+self->cached_bcks[ANIM_RUN_ARMED]       = get_rarc_bck_direct("dashs.bck", "walks.bck");
+self->cached_bcks[ANIM_RUN_UNARMED]     = get_rarc_bck_direct("dashb.bck", "dasha.bck", "walks.bck");
 self->cached_bcks[ANIM_ROLL]            = get_rarc_bck_direct("rollf.bck", "rollfgood.bck");
 self->cached_bcks[ANIM_GUARD]           = get_rarc_bck_direct("at.bck", "atb.bck");
 self->cached_bcks[ANIM_GUARD_HIT]       = get_rarc_bck_direct("atdefs.bck", "atdefl.bck", "atdefr.bck");
@@ -429,8 +451,11 @@ self->jnt_head = 4;
 self->jnt_pod = 3;
 self->jnt_weapon_l = 15;
 self->jnt_shield_arm = 20;
+self->jnt_shield_back = 3;
 self->has_dedicated_pod = false;
 self->has_dedicated_weapon_l = false;
+self->has_dedicated_shield_arm = false;
+self->has_dedicated_shield_back = false;
 self->bck_ready = false;
 self->models_initialized = false;
 self->slot_index = (int)(fopAcM_GetParam(self) & 0xFF);
@@ -657,7 +682,8 @@ self->weapons_drawn = true;
 self->equip_transition_timer = 24;
 self->playing_equip_anim = true;
 link->seStartSystem(Z2SE_AL_SWORD_SWING_S);
-}self->sheathe_countdown = random_sheathe_frames();
+}
+self->sheathe_countdown = random_sheathe_frames();
 fopAc_ac_c* target = targets.items[self->slot_index % targets.count];
 float dx = target->current.pos.x - self->current.pos.x;
 float dz = target->current.pos.z - self->current.pos.z;
@@ -814,8 +840,7 @@ else if (self->current_move == MOVE_BACK_SLICE) atk_anim = ANIM_BACK_SLICE;
 else if (self->current_move == MOVE_HELM_SPLITTER) atk_anim = ANIM_HELM_SPLITTER;
 else if (self->current_move == MOVE_MORTAL_DRAW) atk_anim = ANIM_MORTAL_DRAW;
 else if (self->current_move == MOVE_JUMP_STRIKE) atk_anim = ANIM_JUMP_STRIKE;
-else if (self->current_move == MOVE_GREAT_SPIN) atk_anim = ANIM_SPIN_ATTACK;
-bool starting_now = (self->attack_timer == CLONE_ATTACK_COOLDOWN);
+else if (self->current_move == MOVE_GREAT_SPIN) atk_anim = ANIM_SPIN_ATTACK;bool starting_now = (self->attack_timer == CLONE_ATTACK_COOLDOWN);
 set_clone_anim_state(self, atk_anim, 1.0f, J3DFrameCtrl::EMode_NONE, starting_now);
 if (!starting_now && (self->bck_anm.isStop() || self->attack_timer == 0)) {
 self->playing_attack_anim = false;
@@ -895,9 +920,9 @@ g_env_light.settingTevStruct(16, &self->current.pos, &self->tevStr);
 u16 master_jnum = master->getModelData()->getJointNum();
 MtxP head_mtx = (self->jnt_head < master_jnum) ? master->getAnmMtx(self->jnt_head) : nullptr;
 MtxP pod_mtx  = (self->jnt_pod < master_jnum) ? master->getAnmMtx(self->jnt_pod) : nullptr;
-MtxP back_mtx = (self->jnt_back < master_jnum) ? master->getAnmMtx(self->jnt_back) : nullptr;
 MtxP wl_mtx   = (self->jnt_weapon_l < master_jnum) ? master->getAnmMtx(self->jnt_weapon_l) : nullptr;
 MtxP shd_mtx  = (self->jnt_shield_arm < master_jnum) ? master->getAnmMtx(self->jnt_shield_arm) : nullptr;
+MtxP shb_mtx  = (self->jnt_shield_back < master_jnum) ? master->getAnmMtx(self->jnt_shield_back) : nullptr;
 g_env_light.setLightTevColorType_MAJI(master, &self->tevStr);
 mDoExt_modelEntryDL(master);
 if (self->body_model && self->body_model != master && self->body_model->getModelData()) {
@@ -916,11 +941,13 @@ if (self->face_model && head_mtx) {
 self->face_model->setBaseTRMtx(head_mtx);
 self->face_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->face_model, &self->tevStr);
-mDoExt_modelEntryDL(self->face_model);
+mDoExt_modelEntryDL(self->face_model
+);
 }
 dKy_tevstr_c w_tev = self->tevStr;
 w_tev.AmbCol.r = 14; w_tev.AmbCol.g = 14; w_tev.AmbCol.b = 22;
 w_tev.TevColor.r = -80; w_tev.TevColor.g = -80; w_tev.TevColor.b = -65;
+// Bainha presa na junta nativa 'saya' / 'pod'
 if (self->sheath_model && pod_mtx) {
 mDoMtx_stack_c::copy(pod_mtx);
 if (!self->has_dedicated_pod) {
@@ -937,6 +964,7 @@ if (self->playing_equip_anim && self->equip_transition_timer > 12) {
 show_in_hand = !self->weapons_drawn;
 }
 if (show_in_hand) {
+// Espada na mao esquerda ('weaponL')
 if (self->sword_model && wl_mtx) {
 mDoMtx_stack_c::copy(wl_mtx);
 if (!self->has_dedicated_weapon_l) {
@@ -947,31 +975,41 @@ self->sword_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
 mDoExt_modelEntryDL(self->sword_model);
 }
+// Escudo no antebraco direito ('shield' / 'weaponR' ou 'armR2')
 if (self->shield_model && shd_mtx) {
 mDoMtx_stack_c::copy(shd_mtx);
-mDoMtx_stack_c::transM(0.0f, 0.0f, -5.0f);
-mDoMtx_stack_c::ZXYrotM(0, -16384, 0);
+if (!self->has_dedicated_shield_arm) {
+mDoMtx_stack_c::transM(8.0f, 0.0f, -6.0f);
+mDoMtx_stack_c::ZXYrotM(16384, 32768, 0);
+}
 self->shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->shield_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
 mDoExt_modelEntryDL(self->shield_model);
 }
 } else {
+// Espada deslizada de ponta para dentro da bainha ('saya')
 if (self->sword_model && pod_mtx) {
 mDoMtx_stack_c::copy(pod_mtx);
 if (!self->has_dedicated_pod) {
 mDoMtx_stack_c::transM(6.0f, 18.0f, -11.0f);
 mDoMtx_stack_c::ZXYrotM(0, -16384, -22500);
+} else {
+mDoMtx_stack_c::transM(0.0f, 0.0f, 42.0f);
+mDoMtx_stack_c::ZXYrotM(0, 32768, 0);
 }
 self->sword_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->sword_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
 mDoExt_modelEntryDL(self->sword_model);
 }
-if (self->shield_model && back_mtx) {
-mDoMtx_stack_c::copy(back_mtx);
-mDoMtx_stack_c::transM(-2.0f, 12.0f, -14.0f);
-mDoMtx_stack_c::ZXYrotM(-16384, 0, -16384);
+// Escudo guardado nas costas sobre a bainha ('back' ou 'saya')
+if (self->shield_model && shb_mtx) {
+mDoMtx_stack_c::copy(shb_mtx);
+if (!self->has_dedicated_shield_back) {
+mDoMtx_stack_c::transM(-3.0f, 5.0f, -6.0f);
+mDoMtx_stack_c::ZXYrotM(16384, 0, -16384);
+}
 self->shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->shield_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
