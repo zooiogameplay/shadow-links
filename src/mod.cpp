@@ -228,6 +228,29 @@ static J3DModelData* find_bmd_in_arc(const char* arc_name, const char* name_a, c
     return nullptr;
 }
 
+static void copy_pose_from_player_link(DarkCloneActor* self, daAlink_c* link) {
+    if (!self->body_model || !self->body_model->getModelData()) return;
+    if (!link || !link->mpLinkModel || !link->mpLinkModel->getModelData()) return;
+
+    Mtx src_base_inv;
+    if (!cMtx_inverse(link->mpLinkModel->getBaseTRMtx(), src_base_inv)) return;
+
+    MtxP dst_base = self->body_model->getBaseTRMtx();
+    u16 src_jnum = link->mpLinkModel->getModelData()->getJointNum();
+    u16 dst_jnum = self->body_model->getModelData()->getJointNum();
+    u16 count = (src_jnum < dst_jnum) ? src_jnum : dst_jnum;
+
+    for (u16 j = 0; j < count; ++j) {
+        MtxP src_j = link->mpLinkModel->getAnmMtx(j);
+        MtxP dst_j = self->body_model->getAnmMtx(j);
+        if (src_j && dst_j) {
+            Mtx local_j;
+            cMtx_concat(src_base_inv, src_j, local_j);
+            cMtx_concat(dst_base, local_j, dst_j);
+        }
+    }
+}
+
 static J3DAnmTransform* find_bck_exact(const char* name_a, const char* name_b = nullptr, const char* name_c = nullptr) {
     char buf_bck[64];
     const char* raw_names[3] = {name_a, name_b, name_c};
@@ -282,21 +305,6 @@ static void init_clone_bck_animations(DarkCloneActor* self) {
         if (self->cached_bcks[i]) {
             fallback = self->cached_bcks[i];
             break;
-        }
-    }
-    if (!fallback) {
-        for (u16 idx = 0; idx < 1000; ++idx) {
-            void* r = dComIfG_getObjectRes(CUSTOM_ARC_NAME, idx);
-            if (r) {
-                const u8* hdr = (const u8*)r;
-                if (hdr[0] == 'J' && hdr[1] == '3' && hdr[2] == 'D' && hdr[3] == '1') {
-                    J3DAnmTransform* anm = (J3DAnmTransform*)r;
-                    if (anm->getFrameMax() > 0 && anm->getFrameMax() < 10000) {
-                        fallback = anm;
-                        break;
-                    }
-                }
-            }
         }
     }
     if (!fallback) return;
@@ -465,9 +473,11 @@ static int get_link_exact_sword_damage() {
 }
 
 static bool is_summon_button_pressed() {
+    if (dComIfGp_event_runCheck() || dComIfGp_isPauseFlag()) {
+        return false;
+    }
     u32 trig = mDoCPd_c::getTrig(0);
-    u32 hold = mDoCPd_c::getHold(0);
-    return ((trig | hold) & PAD_BUTTON_LEFT) != 0;
+    return (trig & PAD_BUTTON_LEFT) != 0;
 }
 
 static int get_unlocked_hidden_skills_count() {
@@ -848,9 +858,14 @@ static int clone_actor_execute(void* ptr) {
         mDoMtx_stack_c::scaleM(CLONE_SCALE, CLONE_SCALE, CLONE_SCALE);
         self->body_model->setBaseTRMtx(mDoMtx_stack_c::get());
 
-        if (self->bck_ready) self->bck_anm.entry(self->body_model->getModelData());
-        self->body_model->calc();
-        if (self->bck_ready) self->bck_anm.remove(self->body_model->getModelData());
+        if (self->bck_ready) {
+            self->bck_anm.entry(self->body_model->getModelData());
+            self->body_model->calc();
+            self->bck_anm.remove(self->body_model->getModelData());
+        } else {
+            self->body_model->calc();
+            copy_pose_from_player_link(self, link);
+        }
     }
 
     cXyz body_center{self->current.pos.x, self->current.pos.y + 70.0f, self->current.pos.z};
