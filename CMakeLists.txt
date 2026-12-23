@@ -18,6 +18,13 @@ endif ()
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/FetchDusklight.cmake")
 add_subdirectory("${DUSKLIGHT_DIR}/sdk" dusklight-sdk EXCLUDE_FROM_ALL)
 
+# Converte res/Object/DarkLnk.arc em array C++ embutido diretamente na DLL
+set(DARKLNK_ARC_PATH "${CMAKE_CURRENT_SOURCE_DIR}/res/Object/DarkLnk.arc")
+set(DARKLNK_HEADER_PATH "${CMAKE_CURRENT_BINARY_DIR}/darklnk_embedded.h")
+file(READ "${DARKLNK_ARC_PATH}" DARKLNK_HEX HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," DARKLNK_BYTES "${DARKLNK_HEX}")
+file(WRITE "${DARKLNK_HEADER_PATH}" "#pragma once\n#include <cstddef>\nstatic const unsigned char g_darklnk_arc_data[] = { ${DARKLNK_BYTES} };\nstatic constexpr size_t g_darklnk_arc_size = sizeof(g_darklnk_arc_data);\n")
+
 configure_file(mod.json.in "${CMAKE_CURRENT_BINARY_DIR}/mod.json" @ONLY NEWLINE_STYLE LF)
 
 add_mod(clones_link
@@ -28,3 +35,5 @@ add_mod(clones_link
         OVERLAY_DIR overlay    # game file overlays; remove if unused
         TEXTURES_DIR textures  # texture replacements; remove if unused
 )
+
+target_include_directories(clones_link PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
