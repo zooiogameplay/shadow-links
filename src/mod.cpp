@@ -5,6 +5,7 @@
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
 #include "JSystem/J3DGraphLoader/J3DModelLoader.h"
 #include "JSystem/JKernel/JKRDvdRipper.h"
+#include "JSystem/JKernel/JKRHeap.h"
 #include "JSystem/JKernel/JKRMemArchive.h"
 #include "d/actor/d_a_alink.h"
 #include "d/d_bg_s.h"
@@ -19,8 +20,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 DEFINE_MOD();
 
@@ -152,22 +155,113 @@ static float resolve_ground_height(const cXyz& pos, float fallback_y) {
     return fallback_y;
 }
 
+// Descompressor Yaz0 nativo -> converte DarkLnk.arc comprimido em RARC puro para JKRMemArchive
+static u8* decompress_yaz0_if_needed(const u8* src, size_t src_size, size_t* out_size) {
+    if (!src || src_size < 16) return nullptr;
+
+    if (src[0] == 'Y' && src[1] == 'a' && src[2] == 'z' && src[3] == '0') {
+        u32 uncompressed_size = ((u32)src[4] << 24) | ((u32)src[5] << 16) | ((u32)src[6] << 8) | (u32)src[7];
+        if (uncompressed_size == 0 || uncompressed_size > 16 * 1024 * 1024) return nullptr;
+
+        u8* dst = (u8*)JKRHeap::alloc(uncompressed_size, 32, nullptr);
+        if (!dst) return nullptr;
+
+        size_t src_pos = 16;
+        size_t dst_pos = 0;
+        u32 valid_bit_count = 0;
+        u8 curr_code_byte = 0;
+
+        while (dst_pos < uncompressed_size && src_pos < src_size) {
+            if (valid_bit_count == 0) {
+                curr_code_byte = src[src_pos++];
+                valid_bit_count = 8;
+            }
+            if ((curr_code_byte & 0x80) != 0) {
+                dst[dst_pos++] = src[src_pos++];
+            } else {
+                if (src_pos + 1 >= src_size) break;
+                u8 byte1 = src[src_pos++];
+                u8 byte2 = src[src_pos++];
+                u32 dist = (((u32)(byte1 & 0x0F)) << 8) | (u32)byte2;
+                size_t copy_src = dst_pos - (dist + 1);
+                u32 num_bytes = (u32)(byte1 >> 4);
+                if (num_bytes == 0) {
+                    if (src_pos >= src_size) break;
+                    num_bytes = (u32)src[src_pos++] + 0x12;
+                } else {
+                    num_bytes += 2;
+                }
+                for (u32 i = 0; i < num_bytes && dst_pos < uncompressed_size; ++i) {
+                    dst[dst_pos++] = dst[copy_src++];
+                }
+            }
+            curr_code_byte <<= 1;
+            valid_bit_count--;
+        }
+        *out_size = uncompressed_size;
+        return dst;
+    }
+
+    u8* copy = (u8*)JKRHeap::alloc(src_size, 32, nullptr);
+    if (!copy) return nullptr;
+    std::memcpy(copy, src, src_size);
+    *out_size = src_size;
+    return copy;
+}
+
+static bool read_file_bytes(const char* path, std::vector<u8>& out_buf) {
+    FILE* f = std::fopen(path, "rb");
+    if (!f) return false;
+    std::fseek(f, 0, SEEK_END);
+    long sz = std::ftell(f);
+    std::fseek(f, 0, SEEK_SET);
+    if (sz <= 16) {
+        std::fclose(f);
+        return false;
+    }
+    out_buf.resize((size_t)sz);
+    size_t read_n = std::fread(out_buf.data(), 1, (size_t)sz, f);
+    std::fclose(f);
+    return read_n == (size_t)sz;
+}
+
 static void ensure_darklnk_archive_loaded() {
     if (g_arc_init_attempted) return;
     g_arc_init_attempted = true;
 
-    // Carrega e descompacta (Yaz0 -> RARC) direto do VFS do Dusklight sem passar pela tabela antiga da ISO
-    void* raw_arc = JKRDvdToMainRam("/res/Object/DarkLnk.arc", nullptr, EXPAND_SWITCH_UNKNOWN1, 0, nullptr, JKRDvdRipper::ALLOC_DIRECTION_FORWARD, 0, nullptr, nullptr);
-    if (!raw_arc) {
-        raw_arc = JKRDvdToMainRam("res/Object/DarkLnk.arc", nullptr, EXPAND_SWITCH_UNKNOWN1, 0, nullptr, JKRDvdRipper::ALLOC_DIRECTION_FORWARD, 0, nullptr, nullptr);
+    u8* rarc_buffer = nullptr;
+    size_t rarc_size = 0;
+
+    // 1. Tenta ler pelo VFS do DVD do Dusklight
+    u32 dvd_size = 0;
+    void* dvd_ptr = JKRDvdToMainRam("/res/Object/DarkLnk.arc", nullptr, EXPAND_SWITCH_UNKNOWN0, 0, nullptr, JKRDvdRipper::ALLOC_DIRECTION_FORWARD, 0, nullptr, &dvd_size);
+    if (dvd_ptr && dvd_size > 16) {
+        rarc_buffer = decompress_yaz0_if_needed((const u8*)dvd_ptr, (size_t)dvd_size, &rarc_size);
+        JKRHeap::free(dvd_ptr, nullptr);
     }
 
-    if (!raw_arc) {
-        mods::log::error("DkClone: Nao foi possivel abrir /res/Object/DarkLnk.arc via JKRDvdToMainRam");
+    // 2. Fallback: tenta caminhos locais do Windows caso o VFS do .dusk use pasta relativa
+    if (!rarc_buffer) {
+        const char* disk_paths[] = {
+            "res/Object/DarkLnk.arc",
+            "mods/com.custom.clones_link/res/Object/DarkLnk.arc",
+            "mods/clones_link/res/Object/DarkLnk.arc",
+            "DarkLnk.arc"
+        };
+        std::vector<u8> file_bytes;
+        for (const char* p : disk_paths) {
+            if (read_file_bytes(p, file_bytes)) {
+                rarc_buffer = decompress_yaz0_if_needed(file_bytes.data(), file_bytes.size(), &rarc_size);
+                if (rarc_buffer) break;
+            }
+        }
+    }
+
+    if (!rarc_buffer || rarc_size < 32) {
         return;
     }
 
-    g_darklnk_arc = new JKRMemArchive(raw_arc, 0, JKRMEMBREAK_FLAG_UNKNOWN1);
+    g_darklnk_arc = new JKRMemArchive(rarc_buffer, (u32)rarc_size, JKRMEMBREAK_FLAG_UNKNOWN1);
     if (!g_darklnk_arc) return;
 
     u16 max_joints = 0;
@@ -194,7 +288,6 @@ static void ensure_darklnk_archive_loaded() {
         g_loaded_model_datas[g_loaded_model_count++] = md;
     }
 
-    // Caso os arquivos tenham outros nomes dentro do RARC, varre por indice 0..15
     if (g_loaded_model_count == 0) {
         for (u16 idx = 0; idx < 16 && g_loaded_model_count < 8; ++idx) {
             void* bmd_bytes = g_darklnk_arc->getIdxResource(idx);
@@ -211,8 +304,6 @@ static void ensure_darklnk_archive_loaded() {
             g_loaded_model_datas[g_loaded_model_count++] = md;
         }
     }
-
-    mods::log::info("DkClone: DarkLnk.arc montado! Modelos carregados: {} (body_idx={})", g_loaded_model_count, g_loaded_body_idx);
 }
 
 static int clone_create_heap(fopAc_ac_c* actor_ptr) {
@@ -221,68 +312,55 @@ static int clone_create_heap(fopAc_ac_c* actor_ptr) {
     self->sub_model_count = 0;
     for (int i = 0; i < 4; ++i) self->sub_models[i] = nullptr;
 
-    if (g_loaded_model_count == 0 || g_loaded_body_idx < 0) return 0;
-
-    self->body_model = mDoExt_J3DModel__create(g_loaded_model_datas[g_loaded_body_idx], 0x80000, 0x11000284);
-    if (!self->body_model) return 0;
-
-    for (int i = 0; i < g_loaded_model_count && self->sub_model_count < 4; ++i) {
-        if (i == g_loaded_body_idx) continue;
-        J3DModel* sub = mDoExt_J3DModel__create(g_loaded_model_datas[i], 0x80000, 0x11000084);
-        if (sub) {
-            self->sub_models[self->sub_model_count++] = sub;
-        }
-    }
-    return 1;
+if (g_loaded_model_count == 0 || g_loaded_body_idx < 0) return 0;
+self->body_model = mDoExt_J3DModel__create(g_loaded_model_datas[g_loaded_body_idx], 0x80000, 0x11000284);
+if (!self->body_model) return 0;
+for (int i = 0; i < g_loaded_model_count && self->sub_model_count < 4; ++i) {
+if (i == g_loaded_body_idx) continue;
+J3DModel* sub = mDoExt_J3DModel__create(g_loaded_model_datas[i], 0x80000, 0x11000084);
+if (sub) {
+self->sub_models[self->sub_model_count++] = sub;
 }
-
+}
+return 1;
+}
 static int clone_actor_create(void* ptr) {
-    DarkCloneActor* self = (DarkCloneActor*)ptr;
-    fopAcM_ct(self, DarkCloneActor);
-
-    ensure_darklnk_archive_loaded();
-
-    if (!fopAcM_entrySolidHeap(self, clone_create_heap, 0xA0000)) {
-        return cPhs_ERROR_e;
-    }
-
-    self->slot_index = (int)(fopAcM_GetParam(self) & 0xFF);
-    self->hp = CLONE_MAX_HP;
-    self->attack_timer = 0;
-    self->roll_timer = 0;
-    self->roll_cooldown = 0;
-    self->guard_timer = 0;
-    self->hurt_cooldown = 0;
-    self->anim_tick = 0;
-    self->walk_cycle = (float)self->slot_index * 1.15f;
-    self->is_guarding = false;
-    self->is_moving = false;
-    self->current_move = MOVE_BASIC_SLASH;
-
-    self->current.pos.y = resolve_ground_height(self->current.pos, self->current.pos.y);
-
-    self->cc_stts.Init(100, 0xFF, self);
-    self->at_sph.Set(s_at_sph_src);
-    self->at_sph.SetStts(&self->cc_stts);
-    self->tg_sph.Set(s_tg_sph_src);
-    self->tg_sph.SetStts(&self->cc_stts);
-
-    fopAcM_SetMtx(self, self->body_model->getBaseTRMtx());
-    fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
-    fopAcM_setCullSizeBox(self, -500.0f, -200.0f, -500.0f, 500.0f, 500.0f, 500.0f);
-    fopAcM_setCullSizeFar(self, 10000.0f);
-
-    return cPhs_COMPLEATE_e;
+DarkCloneActor* self = (DarkCloneActor*)ptr;
+fopAcM_ct(self, DarkCloneActor);
+ensure_darklnk_archive_loaded();
+fopAcM_entrySolidHeap(self, clone_create_heap, 0xA0000);
+self->slot_index = (int)(fopAcM_GetParam(self) & 0xFF);
+self->hp = CLONE_MAX_HP;
+self->attack_timer = 0;
+self->roll_timer = 0;
+self->roll_cooldown = 0;
+self->guard_timer = 0;
+self->hurt_cooldown = 0;
+self->anim_tick = 0;
+self->walk_cycle = (float)self->slot_index * 1.15f;
+self->is_guarding = false;
+self->is_moving = false;
+self->current_move = MOVE_BASIC_SLASH;
+self->current.pos.y = resolve_ground_height(self->current.pos, self->current.pos.y);
+self->cc_stts.Init(100, 0xFF, self);
+self->at_sph.Set(s_at_sph_src);
+self->at_sph.SetStts(&self->cc_stts);
+self->tg_sph.Set(s_tg_sph_src);
+self->tg_sph.SetStts(&self->cc_stts);
+if (self->body_model) {
+fopAcM_SetMtx(self, self->body_model->getBaseTRMtx());
 }
-
+fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
+fopAcM_setCullSizeBox(self, -500.0f, -200.0f, -500.0f, 500.0f, 500.0f, 500.0f);
+fopAcM_setCullSizeFar(self, 10000.0f);
+return cPhs_COMPLEATE_e;
+}
 static int clone_actor_is_delete(void*) {
-    return 1;
+return 1;
 }
-
 static int clone_actor_delete(void*) {
-    return 1;
-}
-static int get_link_exact_sword_damage() {
+return 1;
+}static int get_link_exact_sword_damage() {
     u16 sword = dComIfGs_getSelectEquipSword();
     if (sword == dItemNo_LIGHT_SWORD_e) return 4;
     if (sword == dItemNo_MASTER_SWORD_e) return 2;
@@ -297,7 +375,7 @@ static bool is_summon_button_pressed() {
 
 static int get_unlocked_hidden_skills_count() {
     int count = 0;
-       static const u16 skill_bits[7] = {0x2904, 0x2908, 0x2910, 0x2920, 0x2940, 0x2980, 0x2A01};
+    static const u16 skill_bits[7] = {0x2904, 0x2908, 0x2910, 0x2920, 0x2940, 0x2980, 0x2A01};
     for (int i = 0; i < 7; ++i) {
         if (dComIfGs_isEventBit(skill_bits[i])) count++;
     }
@@ -518,8 +596,7 @@ static int clone_actor_execute(void* ptr) {
         }
     }
 
-    float target_ground_y = resolve_ground_height(self->current.pos, link->current.pos.y);
-self->current.pos.y += (target_ground_y - self->current.pos.y) * 0.45f;
+    float target_ground_y = resolve_ground_height(self->current.pos, link->current.pos.y);self->current.pos.y += (target_ground_y - self->current.pos.y) * 0.45f;
 if (self->is_moving) self->walk_cycle += 0.34f;
 if (self->body_model) {
 s16 render_yaw = self->shape_angle.y;
@@ -674,7 +751,6 @@ desc.execute_function = clone_actor_execute;
 desc.is_delete_function = clone_actor_is_delete;
 desc.draw_function = clone_actor_draw;
 if (svc_actor->register_actor(mod_ctx, &desc, &g_clone_profile, &g_clone_actor_handle) != MOD_OK) {
-mods::log::error("Falha ao registrar DarkCloneActor no ActorService");
 return MOD_ERROR;
 }
 }
