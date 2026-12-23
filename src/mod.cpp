@@ -47,8 +47,8 @@ static constexpr int CLONE_GUARD_DURATION = 26;
 
 static constexpr u16 JOINT_BACK   = 3;
 static constexpr u16 JOINT_HEAD   = 4;
-static constexpr u16 JOINT_L_HAND = 15;
-static constexpr u16 JOINT_R_ARM  = 21;
+static constexpr u16 JOINT_L_HAND = 16;
+static constexpr u16 JOINT_R_ARM  = 23;
 
 enum CloneMoveType {
     MOVE_BASIC_SLASH = 0,
@@ -266,8 +266,8 @@ static void init_clone_bck_animations(DarkCloneActor* self) {
     self->cached_bcks[ANIM_KNOCKDOWN_BACK]  = get_rarc_bck_direct("damfb.bck", "damb.bck");
     self->cached_bcks[ANIM_GETUP_FRONT]     = get_rarc_bck_direct("damffup.bck", "damfbup.bck");
     self->cached_bcks[ANIM_GETUP_BACK]      = get_rarc_bck_direct("damfbup.bck", "damffup.bck");
-    self->cached_bcks[ANIM_DRAW_WEAPON]     = get_rarc_bck_direct("changeatow.bck", "wfchangeatow.bck");
-    self->cached_bcks[ANIM_SHEATHE_WEAPON]  = get_rarc_bck_direct("changewtoa.bck", "wfchangewtoa.bck");
+    self->cached_bcks[ANIM_DRAW_WEAPON]     = get_rarc_bck_direct("take.bck", "takes.bck", "takea.bck");
+    self->cached_bcks[ANIM_SHEATHE_WEAPON]  = get_rarc_bck_direct("put.bck", "puts.bck", "puta.bck");
 
     J3DAnmTransform* fallback = nullptr;
     for (int i = 0; i < ANIM_COUNT; ++i) {
@@ -405,7 +405,8 @@ u16 sword = dComIfGs_getSelectEquipSword();
 if (sword == dItemNo_LIGHT_SWORD_e) return 4;
 if (sword == dItemNo_MASTER_SWORD_e) return 2;
 return 1;
-}static bool is_summon_button_pressed() {
+}
+static bool is_summon_button_pressed() {
 if (dComIfGp_event_runCheck() || dComIfGp_isPauseFlag()) {
 return false;
 }
@@ -816,8 +817,8 @@ w_tev.AmbCol.r = 14; w_tev.AmbCol.g = 14; w_tev.AmbCol.b = 22;
 w_tev.TevColor.r = -80; w_tev.TevColor.g = -80; w_tev.TevColor.b = -65;
 if (self->sheath_model && back_mtx) {
 mDoMtx_stack_c::copy(back_mtx);
-mDoMtx_stack_c::transM(6.0f, 16.0f, -11.0f);
-mDoMtx_stack_c::ZXYrotM(0, 0, -24500);
+mDoMtx_stack_c::transM(2.0f, 12.0f, -12.0f);
+mDoMtx_stack_c::ZXYrotM(0, -16384, -22500);
 self->sheath_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->sheath_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sheath_model, &w_tev);
@@ -825,14 +826,17 @@ mDoExt_modelEntryDL(self->sheath_model);
 }
 if (self->weapons_drawn) {
 if (self->sword_model && master->getAnmMtx(lh_idx)) {
-self->sword_model->setBaseTRMtx(master->getAnmMtx(lh_idx));
+mDoMtx_stack_c::copy(master->getAnmMtx(lh_idx));
+mDoMtx_stack_c::ZXYrotM(0, 0, 0);
+self->sword_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->sword_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
 mDoExt_modelEntryDL(self->sword_model);
 }
 if (self->shield_model && master->getAnmMtx(ra_idx)) {
 mDoMtx_stack_c::copy(master->getAnmMtx(ra_idx));
-mDoMtx_stack_c::transM(0.0f, 0.0f, 6.0f);
+mDoMtx_stack_c::transM(-4.0f, -2.0f, 4.0f);
+mDoMtx_stack_c::ZXYrotM(0, 0, 16384);
 self->shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->shield_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
@@ -841,17 +845,16 @@ mDoExt_modelEntryDL(self->shield_model);
 } else if (back_mtx) {
 if (self->sword_model) {
 mDoMtx_stack_c::copy(back_mtx);
-mDoMtx_stack_c::transM(6.0f, 16.0f, -11.0f);
-mDoMtx_stack_c::ZXYrotM(0, 0, -24500);
+mDoMtx_stack_c::transM(2.0f, 12.0f, -12.0f);
+mDoMtx_stack_c::ZXYrotM(0, -16384, -22500);
 self->sword_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->sword_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
 mDoExt_modelEntryDL(self->sword_model);
-}
-if (self->shield_model) {
+}if (self->shield_model) {
 mDoMtx_stack_c::copy(back_mtx);
-mDoMtx_stack_c::transM(-2.0f, 10.0f, -15.0f);
-mDoMtx_stack_c::ZXYrotM(0, 16384, 0);
+mDoMtx_stack_c::transM(0.0f, 12.0f, -16.0f);
+mDoMtx_stack_c::ZXYrotM(-16384, -16384, 0);
 self->shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->shield_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
@@ -874,7 +877,8 @@ slot = i;
 break;
 }
 }
-if (slot == -1) return;float side_sign = (slot % 2 == 0) ? 1.0f : -1.0f;
+if (slot == -1) return;
+float side_sign = (slot % 2 == 0) ? 1.0f : -1.0f;
 float side_dist = 145.0f + 55.0f * (float)(slot / 2);
 float back_dist = -45.0f * (float)(slot / 2);
 s16 side_angle = link->shape_angle.y + 0x4000;
@@ -934,6 +938,7 @@ g_last_link_instance = nullptr;
 }
 return MOD_OK;
 }
+fopAcM_OffStatus(link, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
 if (!g_global_arc_loaded) {
 int res_state = dComIfG_resLoad(&g_global_res_phase, CUSTOM_ARC_NAME);
 if (res_state == cPhs_COMPLEATE_e) {
