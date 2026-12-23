@@ -96,7 +96,6 @@ static ActorId g_clone_ids[MAX_CLONES] = {0};
 static daAlink_c* g_last_link_instance = nullptr;
 static bool g_summon_btn_was_pressed = false;
 static DarkCloneActor* g_current_calc_clone = nullptr;
-
 static const dCcD_SrcSph s_at_sph_src = {
     {
         {0x0, {{AT_TYPE_NORMAL_SWORD, 0x2, 0x1F}, {0x0, 0x0}, 0x0}},
@@ -170,13 +169,14 @@ static void force_show_all_shapes(J3DModel* model) {
         }
     }
 }
-
 static int clone_joint_callback(J3DJoint* joint, int callback_type) {
-    static int clone_joint_callback(J3DJoint* joint, int callback_type) {
     if (callback_type != 0 || !g_current_calc_clone || !joint) return 1;
+    J3DModel* mdl = j3dSys.getModel();
+    if (!mdl) return 1;
 
+    DarkCloneActor* self = g_current_calc_clone;
     u16 jno = joint->getJntNo();
-    MtxP cur_mtx = j3dSys.getModel()->getAnmMtx(jno);
+    MtxP cur_mtx = mdl->getAnmMtx(jno);
     if (!cur_mtx) return 1;
 
     float t = (float)self->anim_tick * 0.14f + (float)self->slot_index * 0.8f;
@@ -263,7 +263,7 @@ static int clone_create_heap(fopAc_ac_c* actor_ptr) {
     u16 jnum = body_md->getJointNum();
     for (u16 j = 0; j < jnum; ++j) {
         J3DJoint* jnt = body_md->getJointNodePointer(j);
-        if (jnt) jnt->setCallBack(clone_joint_callback);
+        if (jnt) jnt->setCallBack((J3DNodeCallBack)clone_joint_callback);
     }
 
     self->body_model = mDoExt_J3DModel__create(body_md, 0x80000, 0x11000084);
@@ -288,7 +288,6 @@ static int clone_create_heap(fopAc_ac_c* actor_ptr) {
 
     return 1;
 }
-
 static int clone_actor_create(void* ptr) {
     DarkCloneActor* self = (DarkCloneActor*)ptr;
     fopAcM_ct(self, DarkCloneActor);
@@ -436,7 +435,6 @@ static void process_clone_incoming_hits(DarkCloneActor* self, daAlink_c* local_l
     dComIfGp_setHitMark(1, self, &hit_pos, &self->shape_angle, nullptr, 0);
     if (local_link) local_link->seStartSystem(Z2SE_HIT_SWORD);
 }
-
 static int clone_actor_execute(void* ptr) {
     DarkCloneActor* self = (DarkCloneActor*)ptr;
     daAlink_c* link = daAlink_getAlinkActorClass();
