@@ -172,7 +172,7 @@ static void force_show_all_shapes(J3DModel* model) {
 }
 
 static int clone_joint_callback(J3DJoint* joint, int callback_type) {
-    if (callback_type != J3DJntCbType_C_e || !g_current_calc_clone || !joint) return 1;
+    if (callback_type != J3DJntCbType_Calc_e || !g_current_calc_clone || !joint) return 1;
     DarkCloneActor* self = g_current_calc_clone;
     u16 jno = joint->getJntNo();
     MtxP cur_mtx = j3dSys.getModel()->getAnmMtx(jno);
