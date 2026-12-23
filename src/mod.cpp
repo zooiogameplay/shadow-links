@@ -44,7 +44,6 @@ static constexpr int CLONE_ATTACK_COOLDOWN = 30;
 static constexpr int CLONE_ROLL_DURATION = 16;
 static constexpr int CLONE_GUARD_DURATION = 22;
 
-static constexpr u16 JOINT_HEAD   = 4;
 static constexpr u16 JOINT_L_HAND = 15;
 static constexpr u16 JOINT_R_ARM  = 21;
 
@@ -64,10 +63,6 @@ struct TargetList {
 
 struct DarkCloneActor : public fopAc_ac_c {
     J3DModel* body_model;
-    J3DModel* head_model;
-    J3DModel* hands_model;
-    J3DModel* sword_model;
-    J3DModel* shield_model;
     dCcD_Stts cc_stts;
     dCcD_Sph at_sph;
     dCcD_Sph tg_sph;
@@ -224,23 +219,19 @@ static void draw_clone_weapons_and_fallback(DarkCloneActor* self) {
         u16 lh = (JOINT_L_HAND < jnum) ? JOINT_L_HAND : 0;
         u16 ra = (JOINT_R_ARM < jnum) ? JOINT_R_ARM : 0;
 
-        if (!self->sword_model) {
-            MtxP l_hand = self->body_model->getAnmMtx(lh);
-            if (l_hand) {
-                gx_draw_tapered_part(l_hand, 0.0f, 0.0f, -6.0f, 0, 0, 0, 1.7f, 6.5f, 1.7f, 6.5f, 1.7f, 24, 20, 42);
-                gx_draw_tapered_part(l_hand, 0.0f, 0.0f,  2.0f, 0, 0, 0, 10.2f, 2.1f, 10.2f, 2.1f, 2.3f, 48, 44, 76);
-                gx_draw_tapered_part(l_hand, 0.0f, 0.0f, 33.0f, 0, 0, 0, 2.5f, 29.0f, 2.5f, 29.0f, 1.3f, 135, 45, 210);
-                gx_draw_tapered_part(l_hand, 0.0f, 0.0f, 67.0f, 0, 0, 0, 0.2f, 5.5f, 2.5f, 5.5f, 1.1f, 175, 70, 245);
-            }
+        MtxP l_hand = self->body_model->getAnmMtx(lh);
+        if (l_hand) {
+            gx_draw_tapered_part(l_hand, 0.0f, 0.0f, -6.0f, 0, 0, 0, 1.7f, 6.5f, 1.7f, 6.5f, 1.7f, 24, 20, 42);
+            gx_draw_tapered_part(l_hand, 0.0f, 0.0f,  2.0f, 0, 0, 0, 10.2f, 2.1f, 10.2f, 2.1f, 2.3f, 48, 44, 76);
+            gx_draw_tapered_part(l_hand, 0.0f, 0.0f, 33.0f, 0, 0, 0, 2.5f, 29.0f, 2.5f, 29.0f, 1.3f, 135, 45, 210);
+            gx_draw_tapered_part(l_hand, 0.0f, 0.0f, 67.0f, 0, 0, 0, 0.2f, 5.5f, 2.5f, 5.5f, 1.1f, 175, 70, 245);
         }
 
-        if (!self->shield_model) {
-            MtxP r_arm = self->body_model->getAnmMtx(ra);
-            if (r_arm) {
-                gx_draw_tapered_part(r_arm, -4.0f, 4.0f, 2.0f, 0, 6200, 0, 13.5f, 1.8f, 15.2f, 1.8f, 12.0f, 22, 28, 48);
-                gx_draw_tapered_part(r_arm, -4.0f, -14.0f, 2.0f, 0, 6200, 0, 15.2f, 1.8f, 3.5f, 1.8f, 11.0f, 22, 28, 48);
-                gx_draw_tapered_part(r_arm, -4.0f, -3.0f, 4.0f, 0, 6200, 0, 4.6f, 0.6f, 4.6f, 0.6f, 5.6f, 120, 35, 55);
-            }
+        MtxP r_arm = self->body_model->getAnmMtx(ra);
+        if (r_arm) {
+            gx_draw_tapered_part(r_arm, -4.0f, 4.0f, 2.0f, 0, 6200, 0, 13.5f, 1.8f, 15.2f, 1.8f, 12.0f, 22, 28, 48);
+            gx_draw_tapered_part(r_arm, -4.0f, -14.0f, 2.0f, 0, 6200, 0, 15.2f, 1.8f, 3.5f, 1.8f, 11.0f, 22, 28, 48);
+            gx_draw_tapered_part(r_arm, -4.0f, -3.0f, 4.0f, 0, 6200, 0, 4.6f, 0.6f, 4.6f, 0.6f, 5.6f, 120, 35, 55);
         }
         return;
     }
@@ -317,32 +308,14 @@ void CloneBatchDrawPacket::draw() {
 static int clone_create_heap(fopAc_ac_c* actor_ptr) {
     DarkCloneActor* self = (DarkCloneActor*)actor_ptr;
     self->body_model = nullptr;
-    self->head_model = nullptr;
-    self->hands_model = nullptr;
-    self->sword_model = nullptr;
-    self->shield_model = nullptr;
 
     daAlink_c* link = daAlink_getAlinkActorClass();
     if (!link || !link->mpLinkModel || !link->mpLinkModel->getModelData()) {
         return 0;
     }
 
-    // Clona a malha 3D oficial do Link ja compilada e residente na memoria (Zero crash no Aurora!)
     self->body_model = mDoExt_J3DModel__create(link->mpLinkModel->getModelData(), 0x80000, 0x11000284);
     if (!self->body_model) return 0;
-
-    if (link->mpFaceModel && link->mpFaceModel->getModelData()) {
-        self->head_model = mDoExt_J3DModel__create(link->mpFaceModel->getModelData(), 0x80000, 0x11000284);
-    }
-    if (link->mpHandsModel && link->mpHandsModel->getModelData()) {
-        self->hands_model = mDoExt_J3DModel__create(link->mpHandsModel->getModelData(), 0x80000, 0x11000284);
-    }
-    if (link->mpSwModel && link->mpSwModel->getModelData()) {
-        self->sword_model = mDoExt_J3DModel__create(link->mpSwModel->getModelData(), 0x80000, 0x11000284);
-    }
-    if (link->mpShdModel && link->mpShdModel->getModelData()) {
-        self->shield_model = mDoExt_J3DModel__create(link->mpShdModel->getModelData(), 0x80000, 0x11000284);
-    }
 
     return 1;
 }
@@ -577,22 +550,22 @@ static int clone_actor_execute(void* ptr) {
                 self->current.pos.x += (dx / dist) * (CLONE_RUN_SPEED * 0.45f);
                 self->current.pos.z += (dz / dist) * (CLONE_RUN_SPEED * 0.45f);
             }
-if (self->attack_timer > 0 && !self->is_guarding && (std::rand() % 100) < 20) {
-self->is_guarding = true;
-self->guard_timer = CLONE_GUARD_DURATION;
-}
-if (self->attack_timer == CLONE_ATTACK_COOLDOWN - 12 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
-fopEn_enemy_c* enemy = (fopEn_enemy_c*)target;
-if (!enemy->checkDeadFlg()) {
-cXyz hit_pos(target->current.pos.x, target->current.pos.y + 65.0f, target->current.pos.z);
-if (self->current_move == MOVE_SHIELD_BASH) {
-enemy->onDownFlg();
-enemy->speedF = -24.0f;
-enemy->speed.y = 14.0f;
-dComIfGp_setHitMark(2, target, &hit_pos, &self->shape_angle, nullptr, 0);
-link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
-} else {
-int dmg = exact_player_damage;
+            if (self->attack_timer > 0 && !self->is_guarding && (std::rand() % 100) < 20) {
+                self->is_guarding = true;
+                self->guard_timer = CLONE_GUARD_DURATION;
+            }
+            if (self->attack_timer == CLONE_ATTACK_COOLDOWN - 12 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
+                fopEn_enemy_c* enemy = (fopEn_enemy_c*)target;
+                if (!enemy->checkDeadFlg()) {
+                    cXyz hit_pos(target->current.pos.x, target->current.pos.y + 65.0f, target->current.pos.z);
+                    if (self->current_move == MOVE_SHIELD_BASH) {
+                        enemy->onDownFlg();
+                        enemy->speedF = -24.0f;
+                        enemy->speed.y = 14.0f;
+                        dComIfGp_setHitMark(2, target, &hit_pos, &self->shape_angle, nullptr, 0);
+                        link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
+                    } else {
+                        int dmg = exact_player_damage;
 if (self->current_move == MOVE_HELM_SPLITTER || self->current_move == MOVE_JUMP_STRIKE) dmg *= 2;
 if (enemy->health > 0) enemy->health = std::max(0, enemy->health - dmg);
 enemy->speedF = -18.0f;
@@ -674,7 +647,6 @@ mDoMtx_stack_c::transM(0.0f, -45.0f, 0.0f);
 mDoMtx_stack_c::scaleM(CLONE_SCALE, CLONE_SCALE, CLONE_SCALE);
 self->body_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->body_model->calc();
-// Sincroniza pose/juntas do esqueleto com a pose atual do Link para animacao viva sem interferir no jogador
 u16 jnum = self->body_model->getModelData()->getJointNum();
 u16 link_jnum = link->mpLinkModel->getModelData()->getJointNum();
 u16 copy_j = (jnum < link_jnum) ? jnum : link_jnum;
@@ -723,43 +695,6 @@ self->tevStr.TevColor.g = -105;
 self->tevStr.TevColor.b = -90;
 g_env_light.setLightTevColorType_MAJI(self->body_model, &self->tevStr);
 mDoExt_modelEntryDL(self->body_model);
-u16 body_jnum = self->body_model->getModelData()->getJointNum();
-u16 head_idx = (JOINT_HEAD < body_jnum) ? JOINT_HEAD : 0;
-u16 lh_idx = (JOINT_L_HAND < body_jnum) ? JOINT_L_HAND : 0;
-u16 ra_idx = (JOINT_R_ARM < body_jnum) ? JOINT_R_ARM : 0;
-MtxP head_mtx = self->body_model->getAnmMtx(head_idx);
-if (self->head_model && head_mtx) {
-self->head_model->setBaseTRMtx(head_mtx);
-self->head_model->calc();
-g_env_light.setLightTevColorType_MAJI(self->head_model, &self->tevStr);
-mDoExt_modelEntryDL(self->head_model);
-}
-if (self->hands_model && self->hands_model->getModelData()) {
-u16 hj = self->hands_model->getModelData()->getJointNum();
-u16 cj = (hj < body_jnum) ? hj : body_jnum;
-self->hands_model->setBaseTRMtx(self->body_model->getBaseTRMtx());
-for (u16 j = 0; j < cj; ++j) {
-if (self->body_model->getAnmMtx(j) && self->hands_model->getAnmMtx(j)) {
-cMtx_copy(self->body_model->getAnmMtx(j), self->hands_model->getAnmMtx(j));
-}
-}
-g_env_light.setLightTevColorType_MAJI(self->hands_model, &self->tevStr);
-mDoExt_modelEntryDL(self->hands_model);
-}
-MtxP lh_mtx = self->body_model->getAnmMtx(lh_idx);
-if (self->sword_model && lh_mtx) {
-self->sword_model->setBaseTRMtx(lh_mtx);
-self->sword_model->calc();
-g_env_light.setLightTevColorType_MAJI(self->sword_model, &self->tevStr);
-mDoExt_modelEntryDL(self->sword_model);
-}
-MtxP ra_mtx = self->body_model->getAnmMtx(ra_idx);
-if (self->shield_model && ra_mtx) {
-self->shield_model->setBaseTRMtx(ra_mtx);
-self->shield_model->calc();
-g_env_light.setLightTevColorType_MAJI(self->shield_model, &self->tevStr);
-mDoExt_modelEntryDL(self->shield_model);
-}
 }
 if (g_batch_drawn_tick != self->anim_tick) {
 g_batch_drawn_tick = self->anim_tick;
