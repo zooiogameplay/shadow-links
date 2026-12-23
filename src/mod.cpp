@@ -187,6 +187,7 @@ static float resolve_ground_height(const cXyz& pos, float fallback_y) {
     }
     return fallback_y;
 }
+
 static J3DModelData* find_bmd_in_arc(const char* arc_name, const char* name_a, const char* name_b, const char* name_c) {
     const char* candidates[3] = {name_a, name_b, name_c};
     for (int i = 0; i < 3; ++i) {
@@ -274,7 +275,7 @@ static void set_clone_anim_state(DarkCloneActor* self, CloneAnimState next_state
 
     if (self->current_anim != next_state) {
         self->current_anim = next_state;
-        self->bck_anm.init(target_bck, 1, loop_mode, speed, 0, -1, true);
+        self->bck_anm.init(target_bck, 0, loop_mode, speed, 0, -1, true);
     } else {
         self->bck_anm.setPlaySpeed(speed);
     }
@@ -325,6 +326,7 @@ static int clone_create_heap(fopAc_ac_c* actor_ptr) {
     init_clone_bck_animations(self);
     return 1;
 }
+
 static void gx_draw_tapered_part(
     MtxP parent_mtx,
     float ox, float oy, float oz,
@@ -396,14 +398,6 @@ static void draw_clone_weapons_and_fallback(DarkCloneActor* self) {
         return;
     }
 
-    bool is_hurt = (self->hurt_cooldown > 18);
-    u8 tr = is_hurt ? 165 : 18;
-    u8 tg = 16;
-    u8 tb = is_hurt ? 26 : 32;
-    u8 sr = is_hurt ? 180 : 32;
-    u8 sg = 30;
-    u8 sb = is_hurt ? 36 : 42;
-
     cXyz draw_pos{
         self->current.pos.x + self->render_lunge * cM_ssin(self->shape_angle.y),
         self->current.pos.y + self->render_jump_y,
@@ -417,16 +411,10 @@ static void draw_clone_weapons_and_fallback(DarkCloneActor* self) {
     Mtx root;
     cMtx_copy(mDoMtx_stack_c::get(), root);
 
-    s16 leg_swing = self->is_moving ? (s16)(std::sin(self->walk_cycle) * 6500.0f) : 0;
-    gx_draw_tapered_part(root, -7.2f, 42.0f, 0.0f,  leg_swing, 0, 0, 5.2f, 5.5f, 4.2f, 4.5f, 38.0f, 14, 14, 20);
-    gx_draw_tapered_part(root,  7.2f, 42.0f, 0.0f, -leg_swing, 0, 0, 5.2f, 5.5f, 4.2f, 4.5f, 38.0f, 14, 14, 20);
-    gx_draw_tapered_part(root,  0.0f, 98.0f, 0.0f, 0, 0, 0, 14.8f, 9.2f, 11.4f, 7.6f, 24.0f, tr, tg, tb);
-    gx_draw_tapered_part(root,  0.0f, 138.0f, 0.0f, 0, 0, 0, 9.8f, 10.2f, 8.2f, 8.8f, 11.0f, sr, sg, sb);
-    gx_draw_tapered_part(root, -4.0f, 138.0f, 10.3f, 0, 0, 0, 1.8f, 0.5f, 1.8f, 0.5f, 1.2f, 255, 22, 22);
-    gx_draw_tapered_part(root,  4.0f, 138.0f, 10.3f, 0, 0, 0, 1.8f, 0.5f, 1.8f, 0.5f, 1.2f, 255, 22, 22);
-    gx_draw_tapered_part(root,  0.0f, 152.0f, -10.0f, -4800, 0, 0, 2.2f, 2.2f, 9.5f, 9.8f, 16.0f, tr, tg, tb);
-    gx_draw_tapered_part(root, 18.0f, 105.0f, 4.0f, -4500, 0, 0, 4.0f, 4.0f, 3.5f, 3.5f, 18.0f, tr, tg, tb);
-    gx_draw_tapered_part(root, -18.0f, 105.0f, 4.0f, -3500, 0, 0, 4.0f, 4.0f, 3.5f, 3.5f, 18.0f, tr, tg, tb);
+    gx_draw_tapered_part(root, -7.2f, 42.0f, 0.0f, 0, 0, 0, 5.2f, 5.5f, 4.2f, 4.5f, 38.0f, 14, 14, 20);
+    gx_draw_tapered_part(root,  7.2f, 42.0f, 0.0f, 0, 0, 0, 5.2f, 5.5f, 4.2f, 4.5f, 38.0f, 14, 14, 20);
+    gx_draw_tapered_part(root,  0.0f, 98.0f, 0.0f, 0, 0, 0, 14.8f, 9.2f, 11.4f, 7.6f, 24.0f, 18, 16, 32);
+    gx_draw_tapered_part(root,  0.0f, 138.0f, 0.0f, 0, 0, 0, 9.8f, 10.2f, 8.2f, 8.8f, 11.0f, 32, 30, 42);
 }
 
 void CloneBatchDrawPacket::draw() {
@@ -465,6 +453,7 @@ void CloneBatchDrawPacket::draw() {
     j3dSys.reinitGX();
     GXSetNumIndStages(0);
 }
+
 static int clone_actor_create(void* ptr) {
     DarkCloneActor* self = (DarkCloneActor*)ptr;
     fopAcM_ct(self, DarkCloneActor);
@@ -723,104 +712,113 @@ static int clone_actor_execute(void* ptr) {
                 if (!enemy->checkDeadFlg()) {
                     cXyz hit_pos(target->current.pos.x, target->current.pos.y + 65.0f, target->current.pos.z);
                     if (self->current_move == MOVE_SHIELD_BASH) {
-enemy->onDownFlg();
-enemy->speedF = -24.0f;
-enemy->speed.y = 14.0f;
-dComIfGp_setHitMark(2, target, &hit_pos, &self->shape_angle, nullptr, 0);
-link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
-} else {
-int dmg = exact_player_damage;
-if (self->current_move == MOVE_HELM_SPLITTER || self->current_move == MOVE_JUMP_STRIKE) dmg *= 2;
-if (enemy->health > 0) enemy->health = std::max(0, enemy->health - dmg);
-enemy->speedF = -18.0f;
-enemy->speed.y = 12.0f;
-dComIfGp_setHitMark(1, target, &hit_pos, &self->shape_angle, nullptr, 0);
-link->seStartSystem(Z2SE_HIT_SWORD);
-if (enemy->health == 0) enemy->onDownFlg();
-}
-}
-}
-if (self->attack_timer == 0 && !self->is_guarding) {
-self->current_move = choose_clone_technique(unlocked_skills);
-link->seStartSystem(Z2SE_AL_SWORD_SWING_S);
-self->attack_timer = CLONE_ATTACK_COOLDOWN;
-}
-}
-} else {
-self->is_guarding = false;
-float follow_dist = 110.0f + 40.0f * (float)self->slot_index;
-float dx = link->current.pos.x - self->current.pos.x;
-float dz = link->current.pos.z - self->current.pos.z;
-float dist = std::sqrt(dx * dx + dz * dz);
-s16 desired_yaw = cM_atan2s(dx, dz);
-cLib_addCalcAngleS(&self->shape_angle.y, desired_yaw, 3, 0x1600, 0x200);
-self->current.angle.y = self->shape_angle.y;
-if (dist > follow_dist) {
-self->is_moving = true;
-if (dist > CLONE_ROLL_DIST && self->roll_timer == 0 && self->roll_cooldown == 0) {
-self->roll_timer = CLONE_ROLL_DURATION;
-self->roll_cooldown = 28;
-}
-float current_speed = (self->roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
-self->current.pos.x += (dx / dist) * current_speed;
-self->current.pos.z += (dz / dist) * current_speed;
-}
-}
-float target_ground_y = resolve_ground_height(self->current.pos, link->current.pos.y);
-self->current.pos.y += (target_ground_y - self->current.pos.y) * 0.45f;
-if (self->is_moving) self->walk_cycle += 0.34f;
-s16 render_yaw = self->shape_angle.y;
-s16 pitch_x = 0;
-float jump_y = 0.0f;
-float lunge = 0.0f;
-if (self->roll_timer > 0) {
-float prog = 1.0f - ((float)self->roll_timer / (float)CLONE_ROLL_DURATION);
-pitch_x = (s16)(prog * 65535.0f);
-} else if (is_slashing) {
-float slash_t = (float)(CLONE_ATTACK_COOLDOWN - self->attack_timer) / 22.0f;
-if (self->current_move == MOVE_HELM_SPLITTER) {
-jump_y = 115.0f * std::sin(slash_t * 3.14159f);
-lunge = 68.0f * smooth_step(slash_t);
-if (slash_t < 0.72f) pitch_x = (s16)(smooth_step(slash_t / 0.72f) * 65535.0f);
-} else if (self->current_move == MOVE_JUMP_STRIKE) {
-jump_y = 88.0f * std::sin(slash_t * 3.14159f);
-lunge = 75.0f * smooth_step(slash_t);
-pitch_x = (s16)(-2800.0f + slash_t * 5400.0f);
-} else if (self->current_move == MOVE_GREAT_SPIN) {
-render_yaw += (s16)(smooth_step(slash_t) * 65535.0f);
-} else {
-lunge = 42.0f * std::sin(slash_t * 3.14159f);
-render_yaw += (s16)(std::sin(slash_t * 3.14159f) * 7500.0f);
-}
-}
-self->render_yaw = render_yaw;
-self->render_pitch_x = pitch_x;
-self->render_jump_y = jump_y;
-self->render_lunge = lunge;
-if (self->body_model) {
-if (self->bck_ready) {
-if (is_slashing) {
-if (self->current_move == MOVE_HELM_SPLITTER || self->current_move == MOVE_JUMP_STRIKE) {
-set_clone_anim_state(self, ANIM_JUMP, 1.35f, J3DFrameCtrl::EMode_NONE);
-} else {
-set_clone_anim_state(self, ANIM_ATTACK, 1.45f, J3DFrameCtrl::EMode_NONE);
-}
-} else if (self->is_guarding) {
-set_clone_anim_state(self, ANIM_GUARD, 1.0f, J3DFrameCtrl::EMode_LOOP);
-} else if (self->is_moving) {
-set_clone_anim_state(self, ANIM_RUN, 1.25f, J3DFrameCtrl::EMode_LOOP);
-} else {
-set_clone_anim_state(self, ANIM_IDLE, 1.0f, J3DFrameCtrl::EMode_LOOP);
-}
-self->bck_anm.play();
-}
-cXyz draw_pos{
-self->current.pos.x + lunge * cM_ssin(self->shape_angle.y),
-self->current.pos.y + jump_y,
-self->current.pos.z + lunge * cM_scos(self->shape_angle.y)
-};
-mDoMtx_stack_c::transS(draw_pos.x, draw_pos.y + 45.0f, draw_pos.z);
-mDoMtx_stack_c::ZXYrotM(pitch_x, render_yaw, 0);
+                        enemy->onDownFlg();
+                        enemy->speedF = -24.0f;
+                        enemy->speed.y = 14.0f;
+                        dComIfGp_setHitMark(2, target, &hit_pos, &self->shape_angle, nullptr, 0);
+                        link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
+                    } else {
+                        int dmg = exact_player_damage;
+                        if (self->current_move == MOVE_HELM_SPLITTER || self->current_move == MOVE_JUMP_STRIKE) dmg *= 2;
+                        if (enemy->health > 0) enemy->health = std::max(0, enemy->health - dmg);
+                        enemy->speedF = -18.0f;
+                        enemy->speed.y = 12.0f;
+                        dComIfGp_setHitMark(1, target, &hit_pos, &self->shape_angle, nullptr, 0);
+                        link->seStartSystem(Z2SE_HIT_SWORD);
+                        if (enemy->health == 0) enemy->onDownFlg();
+                    }
+                }
+            }
+            if (self->attack_timer == 0 && !self->is_guarding) {
+                self->current_move = choose_clone_technique(unlocked_skills);
+                link->seStartSystem(Z2SE_AL_SWORD_SWING_S);
+                self->attack_timer = CLONE_ATTACK_COOLDOWN;
+            }
+        }
+    } else {
+        self->is_guarding = false;
+        float follow_dist = 110.0f + 40.0f * (float)self->slot_index;
+        float dx = link->current.pos.x - self->current.pos.x;
+        float dz = link->current.pos.z - self->current.pos.z;
+        float dist = std::sqrt(dx * dx + dz * dz);
+
+        s16 desired_yaw = cM_atan2s(dx, dz);
+        cLib_addCalcAngleS(&self->shape_angle.y, desired_yaw, 3, 0x1600, 0x200);
+        self->current.angle.y = self->shape_angle.y;
+
+        if (dist > follow_dist) {
+            self->is_moving = true;
+            if (dist > CLONE_ROLL_DIST && self->roll_timer == 0 && self->roll_cooldown == 0) {
+                self->roll_timer = CLONE_ROLL_DURATION;
+                self->roll_cooldown = 28;
+            }
+            float current_speed = (self->roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
+            self->current.pos.x += (dx / dist) * current_speed;
+            self->current.pos.z += (dz / dist) * current_speed;
+        }
+    }
+
+    float target_ground_y = resolve_ground_height(self->current.pos, link->current.pos.y);
+    self->current.pos.y += (target_ground_y - self->current.pos.y) * 0.45f;
+    if (self->is_moving) self->walk_cycle += 0.34f;
+
+    s16 render_yaw = self->shape_angle.y;
+    s16 pitch_x = 0;
+    float jump_y = 0.0f;
+    float lunge = 0.0f;
+
+    if (self->roll_timer > 0) {
+        float prog = 1.0f - ((float)self->roll_timer / (float)CLONE_ROLL_DURATION);
+        pitch_x = (s16)(prog * 65535.0f);
+    } else if (is_slashing) {
+        float slash_t = (float)(CLONE_ATTACK_COOLDOWN - self->attack_timer) / 22.0f;
+        if (self->current_move == MOVE_HELM_SPLITTER) {
+            jump_y = 115.0f * std::sin(slash_t * 3.14159f);
+            lunge = 68.0f * smooth_step(slash_t);
+            if (slash_t < 0.72f) pitch_x = (s16)(smooth_step(slash_t / 0.72f) * 65535.0f);
+        } else if (self->current_move == MOVE_JUMP_STRIKE) {
+            jump_y = 88.0f * std::sin(slash_t * 3.14159f);
+            lunge = 75.0f * smooth_step(slash_t);
+            pitch_x = (s16)(-2800.0f + slash_t * 5400.0f);
+        } else if (self->current_move == MOVE_GREAT_SPIN) {
+            render_yaw += (s16)(smooth_step(slash_t) * 65535.0f);
+        } else {
+            lunge = 42.0f * std::sin(slash_t * 3.14159f);
+            render_yaw += (s16)(std::sin(slash_t * 3.14159f) * 7500.0f);
+        }
+    }
+
+    self->render_yaw = render_yaw;
+    self->render_pitch_x = pitch_x;
+    self->render_jump_y = jump_y;
+    self->render_lunge = lunge;
+
+    if (self->body_model) {
+        if (self->bck_ready) {
+            if (is_slashing) {
+                if (self->current_move == MOVE_HELM_SPLITTER || self->current_move == MOVE_JUMP_STRIKE) {
+                    set_clone_anim_state(self, ANIM_JUMP, 1.35f, J3DFrameCtrl::EMode_NONE);
+                } else {
+                    set_clone_anim_state(self, ANIM_ATTACK, 1.45f, J3DFrameCtrl::EMode_NONE);
+                }
+            } else if (self->is_guarding) {
+                set_clone_anim_state(self, ANIM_GUARD, 1.0f, J3DFrameCtrl::EMode_LOOP);
+            } else if (self->is_moving) {
+                set_clone_anim_state(self, ANIM_RUN, 1.25f, J3DFrameCtrl::EMode_LOOP);
+            } else {
+                set_clone_anim_state(self, ANIM_IDLE, 1.0f, J3DFrameCtrl::EMode_LOOP);
+            }
+            self->bck_anm.play();
+        }
+
+        cXyz draw_pos{
+            self->current.pos.x + lunge * cM_ssin(self->shape_angle.y),
+            self->current.pos.y + jump_y,
+            self->current.pos.z + lunge * cM_scos(self->shape_angle.y)
+        };
+
+        mDoMtx_stack_c::transS(draw_pos.x, draw_pos.y + 45.0f, draw_pos.z);
+        mDoMtx_stack_c::ZXYrotM(pitch_x, render_yaw, 0);
 mDoMtx_stack_c::transM(0.0f, -45.0f, 0.0f);
 mDoMtx_stack_c::scaleM(CLONE_SCALE, CLONE_SCALE, CLONE_SCALE);
 self->body_model->setBaseTRMtx(mDoMtx_stack_c::get());
