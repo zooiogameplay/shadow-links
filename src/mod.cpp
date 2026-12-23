@@ -8,7 +8,6 @@
 #include "JSystem/J3DGraphBase/J3DSys.h"
 #include "JSystem/J3DGraphLoader/J3DModelLoader.h"
 #include "JSystem/JKernel/JKRArchive.h"
-#include "JSystem/JKernel/JKRDvdRipper.h"
 #include "JSystem/JKernel/JKRHeap.h"
 #include "d/actor/d_a_alink.h"
 #include "d/d_bg_s.h"
@@ -191,14 +190,16 @@ static float resolve_ground_height(const cXyz& pos, float fallback_y) {
     return fallback_y;
 }
 
-static u8* decompress_yaz0_to_jkr_heap(const u8* src, size_t src_size, size_t* out_size) {
+static u8* decompress_yaz0_to_system_heap(const u8* src, size_t src_size, size_t* out_size) {
     if (!src || src_size < 16) return nullptr;
+    JKRHeap* sys_heap = JKRGetSystemHeap();
+    if (!sys_heap) sys_heap = JKRGetCurrentHeap();
 
     if (src[0] == 'Y' && src[1] == 'a' && src[2] == 'z' && src[3] == '0') {
         u32 uncompressed_size = ((u32)src[4] << 24) | ((u32)src[5] << 16) | ((u32)src[6] << 8) | (u32)src[7];
         if (uncompressed_size == 0 || uncompressed_size > 16 * 1024 * 1024) return nullptr;
 
-        u8* dst = (u8*)JKRHeap::alloc(uncompressed_size, 32, nullptr);
+        u8* dst = (u8*)JKRHeap::alloc(uncompressed_size, 32, sys_heap);
         if (!dst) return nullptr;
 
         size_t src_pos = 16;
@@ -218,6 +219,7 @@ static u8* decompress_yaz0_to_jkr_heap(const u8* src, size_t src_size, size_t* o
                 u8 byte1 = src[src_pos++];
                 u8 byte2 = src[src_pos++];
                 u32 dist = (((u32)(byte1 & 0x0F)) << 8) | (u32)byte2;
+                if (dist + 1 > dst_pos) break;
                 size_t copy_src = dst_pos - (dist + 1);
                 u32 num_bytes = (u32)(byte1 >> 4);
                 if (num_bytes == 0) {
@@ -237,7 +239,7 @@ static u8* decompress_yaz0_to_jkr_heap(const u8* src, size_t src_size, size_t* o
         return dst;
     }
 
-    u8* copy = (u8*)JKRHeap::alloc(src_size, 32, nullptr);
+    u8* copy = (u8*)JKRHeap::alloc(src_size, 32, sys_heap);
     if (!copy) return nullptr;
     std::memcpy(copy, src, src_size);
     *out_size = src_size;
@@ -248,11 +250,7 @@ static J3DModelData* compile_bmd_data(void* bmd_bytes) {
     const u8* hdr = (const u8*)bmd_bytes;
     if (hdr[0] != 'J' || hdr[1] != '3' || hdr[2] != 'D' || hdr[3] != '2') return nullptr;
 
-    J3DModelData* md = J3DModelLoaderDataBase::load(bmd_bytes, 0x00240030);
-    if (!md) return nullptr;
-
-    md->newSharedDisplayList(0x40000);
-    md->makeSharedDL();
+    J3DModelData* md = J3DModelLoaderDataBase::load(bmd_bytes, 0x00240000);
     return md;
 }
 
@@ -260,13 +258,16 @@ static void ensure_darklnk_archive_loaded() {
     if (g_arc_init_attempted) return;
     g_arc_init_attempted = true;
 
+    JKRHeap* sys_heap = JKRGetSystemHeap();
+    if (!sys_heap) sys_heap = JKRGetCurrentHeap();
+
     size_t rarc_size = 0;
-    u8* rarc_buffer = decompress_yaz0_to_jkr_heap(g_darklnk_arc_data, g_darklnk_arc_size, &rarc_size);
+    u8* rarc_buffer = decompress_yaz0_to_system_heap(g_darklnk_arc_data, g_darklnk_arc_size, &rarc_size);
     if (!rarc_buffer || rarc_size < 32) {
         return;
     }
 
-    g_darklnk_arc = JKRArchive::mount(rarc_buffer, JKRGetCurrentHeap(), JKRArchive::MOUNT_DIRECTION_HEAD);
+    g_darklnk_arc = JKRArchive::mount(rarc_buffer, sys_heap, JKRArchive::MOUNT_DIRECTION_HEAD);
     if (!g_darklnk_arc) {
         return;
     }
@@ -344,21 +345,25 @@ static void draw_clone_weapons_and_fallback(DarkCloneActor* self) {
     u8 sg = 24;
     u8 sb = is_hurt ? 30 : 34;
 
-    if (self->body_model) {
+    if (self->body_model && self->body_model->getModelData()) {
         u16 jnum = self->body_model->getModelData()->getJointNum();
         u16 lh = (JOINT_L_HAND < jnum) ? JOINT_L_HAND : 0;
         u16 ra = (JOINT_R_ARM < jnum) ? JOINT_R_ARM : 0;
 
         MtxP l_hand = self->body_model->getAnmMtx(lh);
-        gx_draw_tapered_part(l_hand, 0.0f, 0.0f, -6.0f, 0, 0, 0, 1.7f, 6.5f, 1.7f, 6.5f, 1.7f, 24, 20, 42);
-        gx_draw_tapered_part(l_hand, 0.0f, 0.0f,  2.0f, 0, 0, 0, 10.2f, 2.1f, 10.2f, 2.1f, 2.3f, 48, 44, 76);
-        gx_draw_tapered_part(l_hand, 0.0f, 0.0f, 33.0f, 0, 0, 0, 2.5f, 29.0f, 2.5f, 29.0f, 1.3f, 135, 45, 210);
-        gx_draw_tapered_part(l_hand, 0.0f, 0.0f, 67.0f, 0, 0, 0, 0.2f, 5.5f, 2.5f, 5.5f, 1.1f, 175, 70, 245);
+        if (l_hand) {
+            gx_draw_tapered_part(l_hand, 0.0f, 0.0f, -6.0f, 0, 0, 0, 1.7f, 6.5f, 1.7f, 6.5f, 1.7f, 24, 20, 42);
+            gx_draw_tapered_part(l_hand, 0.0f, 0.0f,  2.0f, 0, 0, 0, 10.2f, 2.1f, 10.2f, 2.1f, 2.3f, 48, 44, 76);
+            gx_draw_tapered_part(l_hand, 0.0f, 0.0f, 33.0f, 0, 0, 0, 2.5f, 29.0f, 2.5f, 29.0f, 1.3f, 135, 45, 210);
+            gx_draw_tapered_part(l_hand, 0.0f, 0.0f, 67.0f, 0, 0, 0, 0.2f, 5.5f, 2.5f, 5.5f, 1.1f, 175, 70, 245);
+        }
 
         MtxP r_arm = self->body_model->getAnmMtx(ra);
-        gx_draw_tapered_part(r_arm, -4.0f, 4.0f, 2.0f, 0, 6200, 0, 13.5f, 1.8f, 15.2f, 1.8f, 12.0f, 22, 28, 48);
-        gx_draw_tapered_part(r_arm, -4.0f, -14.0f, 2.0f, 0, 6200, 0, 15.2f, 1.8f, 3.5f, 1.8f, 11.0f, 22, 28, 48);
-        gx_draw_tapered_part(r_arm, -4.0f, -3.0f, 4.0f, 0, 6200, 0, 4.6f, 0.6f, 4.6f, 0.6f, 5.6f, 120, 35, 55);
+        if (r_arm) {
+            gx_draw_tapered_part(r_arm, -4.0f, 4.0f, 2.0f, 0, 6200, 0, 13.5f, 1.8f, 15.2f, 1.8f, 12.0f, 22, 28, 48);
+            gx_draw_tapered_part(r_arm, -4.0f, -14.0f, 2.0f, 0, 6200, 0, 15.2f, 1.8f, 3.5f, 1.8f, 11.0f, 22, 28, 48);
+            gx_draw_tapered_part(r_arm, -4.0f, -3.0f, 4.0f, 0, 6200, 0, 4.6f, 0.6f, 4.6f, 0.6f, 5.6f, 120, 35, 55);
+        }
         return;
     }
 
@@ -431,12 +436,12 @@ static int clone_create_heap(fopAc_ac_c* actor_ptr) {
 
     if (g_loaded_model_count == 0 || g_loaded_body_idx < 0) return 0;
 
-    self->body_model = mDoExt_J3DModel__create(g_loaded_model_datas[g_loaded_body_idx], 0x80000, 0x11000084);
+    self->body_model = mDoExt_J3DModel__create(g_loaded_model_datas[g_loaded_body_idx], 0x80000, 0x11000284);
     if (!self->body_model) return 0;
 
     for (int i = 0; i < g_loaded_model_count && self->sub_model_count < 4; ++i) {
         if (i == g_loaded_body_idx) continue;
-        J3DModel* sub = mDoExt_J3DModel__create(g_loaded_model_datas[i], 0x80000, 0x11000084);
+        J3DModel* sub = mDoExt_J3DModel__create(g_loaded_model_datas[i], 0x80000, 0x11000284);
         if (sub) {
             self->sub_models[self->sub_model_count++] = sub;
         }
@@ -797,7 +802,7 @@ return 1;
 }
 static int clone_actor_draw(void* ptr) {
 DarkCloneActor* self = (DarkCloneActor*)ptr;
-if (self->body_model) {
+if (self->body_model && self->body_model->getModelData()) {
 g_env_light.settingTevStruct(0, &self->current.pos, &self->tevStr);
 self->tevStr.AmbCol.r = 10;
 self->tevStr.AmbCol.g = 10;
@@ -812,17 +817,21 @@ u16 head_idx = (JOINT_HEAD < body_jnum) ? JOINT_HEAD : 0;
 MtxP head_mtx = self->body_model->getAnmMtx(head_idx);
 for (int i = 0; i < self->sub_model_count; ++i) {
 J3DModel* sub = self->sub_models[i];
-if (!sub) continue;
+if (!sub || !sub->getModelData()) continue;
 u16 sub_jnum = sub->getModelData()->getJointNum();
 if (sub_jnum == body_jnum) {
 sub->setBaseTRMtx(self->body_model->getBaseTRMtx());
 for (u16 j = 0; j < sub_jnum; ++j) {
+if (self->body_model->getAnmMtx(j) && sub->getAnmMtx(j)) {
 cMtx_copy(self->body_model->getAnmMtx(j), sub->getAnmMtx(j));
 }
-} else {
+}
+} else if (head_mtx) {
 sub->setBaseTRMtx(head_mtx);
 for (u16 j = 0; j < sub_jnum; ++j) {
+if (sub->getAnmMtx(j)) {
 cMtx_copy(head_mtx, sub->getAnmMtx(j));
+}
 }
 }
 g_env_light.setLightTevColorType_MAJI(sub, &self->tevStr);
