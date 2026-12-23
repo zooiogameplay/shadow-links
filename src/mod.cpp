@@ -907,10 +907,13 @@ return MOD_OK;
 }
 MOD_EXPORT ModResult mod_shutdown(ModError*) {
 clear_all_active_clones();
-if (svc_actor && g_clone_actor_handle != 0) {
-svc_actor->unregister_actor(mod_ctx, g_clone_actor_handle);
-g_clone_actor_handle = 0;
+    if (svc_actor && g_clone_actor_handle != 0) {
+        svc_actor->unregister_actor(mod_ctx, g_clone_actor_handle);
+        g_clone_actor_handle = 0;
+    }
+    return MOD_OK;
 }
-return MOD_OK;
+
 }
+
 
