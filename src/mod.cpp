@@ -209,7 +209,7 @@ static J3DAnmTransform* find_official_link_bck(const char* name_a, const char* n
             void* res = dComIfG_getObjectRes(arcs[a], names[n]);
             if (res) {
                 J3DAnmTransform* anm = (J3DAnmTransform*)res;
-                if (anm->getTotalFrameCount() > 0 && anm->getTotalFrameCount() < 10000) {
+                  if (anm->getFrameMax() > 0 && anm->getFrameMax() < 10000) {
                     return anm;
                 }
             }
