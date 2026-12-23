@@ -147,19 +147,20 @@ static const dCcD_SrcSph s_at_sph_src = {
         {0x0},
     },
     {
-        {{0.0f, 0.0f, 0.0f}, 115.0f}
+ static J3DModelData* find_bmd_in_arc(const char* arc_name, const char* name_a, const char* name_b, const char* name_c) {
+    const char* candidates[3] = {name_a, name_b, name_c};
+    for (int i = 0; i < 3; ++i) {
+        if (!candidates[i]) continue;
+        void* res = dComIfG_getObjectRes(arc_name, candidates[i]);
+        if (res) {
+            return (J3DModelData*)res;
+        }
     }
-};
+    return nullptr;
+}
 
-static const dCcD_SrcSph s_tg_sph_src = {
-    {
-        {0x0, {{0x0, 0x0, 0x0}, {0xD8FBFDFF, 0x3}, 0x71}},
-        {dCcD_SE_NONE, 0x0, 0x0, 0x0, 0x0},
-        {dCcD_SE_NONE, 0x0, 0x0, 0x0, 0x0},
-        {0x0},
- static J3DAnmTransform* find_bck_exact(const char* name_a, const char* name_b = nullptr, const char* name_c = nullptr) {
-    char buf_bck[64];
-    const char* raw_names[3] = {name_a, name_b, name_c};
+static J3DAnmTransform* find_bck_exact(const char* name_a, const char* name_b = nullptr, const char* name_c = nullptr) {
+
     for (int n = 0; n < 3; ++n) {
         if (!raw_names[n]) continue;
         std::snprintf(buf_bck, sizeof(buf_bck), "bck/%s", raw_names[n]);
