@@ -321,8 +321,8 @@ static J3DAnmTransform* get_rarc_bck_direct(const char* name_a, const char* name
             void* res = dComIfG_getObjectRes(CUSTOM_ARC_NAME, candidates[c]);
             if (res) {
                 J3DAnmTransform* anm = (J3DAnmTransform*)res;
-if (anm->getFrameMax() > 0 && anm->getFrameMax() < 10000) {
-return anm;
+                if (anm->getFrameMax() > 0 && anm->getFrameMax() < 10000) {
+                    return anm;
 }
 }
 }
@@ -334,7 +334,6 @@ self->bck_ready = false;
 for (int i = 0; i < ANIM_COUNT; ++i) self->cached_bcks[i] = nullptr;
 self->cached_bcks[ANIM_IDLE_ARMED]      = get_rarc_bck_direct("waits.bck", "waitst.bck");
 self->cached_bcks[ANIM_IDLE_UNARMED]    = get_rarc_bck_direct("waitb.bck", "waitf.bck", "waitd.bck");
-// dashb.bck e a caminhada leve (analogico pouco inclinado); dasha.bck e a corrida normal
 self->cached_bcks[ANIM_WALK_UNARMED]    = get_rarc_bck_direct("dashb.bck", "walks.bck", "dasha.bck");
 self->cached_bcks[ANIM_WALK_ARMED]      = get_rarc_bck_direct("walks.bck", "dashs.bck");
 self->cached_bcks[ANIM_RUN_ARMED]       = get_rarc_bck_direct("dashs.bck", "walks.bck");
@@ -686,8 +685,7 @@ self->sheathe_countdown = random_sheathe_frames();
 fopAc_ac_c* target = targets.items[self->slot_index % targets.count];
 float dx = target->current.pos.x - self->current.pos.x;
 float dz = target->current.pos.z - self->current.pos.z;
-float dist = std::sqrt(dx * dx + dz * dz);
-s16 desired_yaw = cM_atan2s(dx, dz);
+float dist = std::sqrt(dx * dx + dz * dz);s16 desired_yaw = cM_atan2s(dx, dz);
 cLib_addCalcAngleS(&self->shape_angle.y, desired_yaw, 4, 0x1600, 0x180);
 self->current.angle.y = self->shape_angle.y;
 if (fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
@@ -787,7 +785,8 @@ self->current.pos.z += (dz / dist) * current_speed;
 }
 }
 }
-}if ((self->anim_tick + self->slot_index) % 3 == 0) {
+}
+if ((self->anim_tick + self->slot_index) % 3 == 0) {
 self->cached_ground_y = resolve_ground_height(self->current.pos, link->current.pos.y);
 }
 self->current.pos.y += (self->cached_ground_y - self->current.pos.y) * 0.45f;
@@ -938,13 +937,13 @@ mDoExt_modelEntryDL(self->head_model);
 if (self->face_model && head_mtx) {
 self->face_model->setBaseTRMtx(head_mtx);
 self->face_model->calc();
-g_env_light.setLightTevColorType_MAJI(
-self->face_model, &self->tevStr);
+g_env_light.setLightTevColorType_MAJI(self->face_model, &self->tevStr);
 mDoExt_modelEntryDL(self->face_model);
 }
 dKy_tevstr_c w_tev = self->tevStr;
 w_tev.AmbCol.r = 14; w_tev.AmbCol.g = 14; w_tev.AmbCol.b = 22;
 w_tev.TevColor.r = -80; w_tev.TevColor.g = -80; w_tev.TevColor.b = -65;
+// Bainha presa na junta nativa 'saya' / 'pod'
 if (self->sheath_model && pod_mtx) {
 mDoMtx_stack_c::copy(pod_mtx);
 if (!self->has_dedicated_pod) {
@@ -961,6 +960,7 @@ if (self->playing_equip_anim && self->equip_transition_timer > 12) {
 show_in_hand = !self->weapons_drawn;
 }
 if (show_in_hand) {
+// Espada na mao esquerda ('weaponL')
 if (self->sword_model && wl_mtx) {
 mDoMtx_stack_c::copy(wl_mtx);
 if (!self->has_dedicated_weapon_l) {
@@ -971,6 +971,7 @@ self->sword_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
 mDoExt_modelEntryDL(self->sword_model);
 }
+// Escudo no antebraco direito ('shield' / 'weaponR' ou 'armR2')
 if (self->shield_model && shd_mtx) {
 mDoMtx_stack_c::copy(shd_mtx);
 if (!self->has_dedicated_shield_arm) {
@@ -983,27 +984,27 @@ g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
 mDoExt_modelEntryDL(self->shield_model);
 }
 } else {
-// Espada deslizada de ponta para dentro da bainha ('saya')
+// Espada guardada exatamente na mesma matriz e orientacao da bainha ('saya')
 if (self->sword_model && pod_mtx) {
 mDoMtx_stack_c::copy(pod_mtx);
 if (!self->has_dedicated_pod) {
 mDoMtx_stack_c::transM(6.0f, 18.0f, -11.0f);
 mDoMtx_stack_c::ZXYrotM(0, -16384, -22500);
-} else {
-mDoMtx_stack_c::transM(0.0f, 0.0f, 44.0f);
-mDoMtx_stack_c::ZXYrotM(0, 32768, 0);
 }
 self->sword_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->sword_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
 mDoExt_modelEntryDL(self->sword_model);
 }
-// Escudo guardado plano nas costas sobre a bainha
-if (self->shield_model && shb_mtx) {
-mDoMtx_stack_c::copy(shb_mtx);
-if (!self->has_dedicated_shield_back) {
+// Escudo guardado nas costas alinhado por cima da bainha ('pod_mtx')
+if (self->shield_model && pod_mtx) {
+mDoMtx_stack_c::copy(pod_mtx);
+if (!self->has_dedicated_pod) {
 mDoMtx_stack_c::transM(0.0f, 10.0f, -14.0f);
 mDoMtx_stack_c::ZXYrotM(-16384, 0, 16384);
+} else {
+mDoMtx_stack_c::transM(0.0f, 8.0f, -8.0f);
+mDoMtx_stack_c::ZXYrotM(16384, 32768, 0);
 }
 self->shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->shield_model->calc();
