@@ -6,7 +6,6 @@
 #include "JSystem/J3DGraphBase/J3DDrawBuffer.h"
 #include "JSystem/J3DGraphBase/J3DPacket.h"
 #include "JSystem/J3DGraphBase/J3DSys.h"
-#include "JSystem/J3DGraphLoader/J3DModelLoader.h"
 #include "JSystem/JKernel/JKRArchive.h"
 #include "JSystem/JKernel/JKRHeap.h"
 #include "d/actor/d_a_alink.h"
@@ -190,14 +189,16 @@ static float resolve_ground_height(const cXyz& pos, float fallback_y) {
     return fallback_y;
 }
 
+// Etapa 1 & 2: Descompactacao Yaz0 segura com verificacao de limites e assinatura RARC
 static u8* decompress_yaz0_to_system_heap(const u8* src, size_t src_size, size_t* out_size) {
     if (!src || src_size < 16) return nullptr;
     JKRHeap* sys_heap = JKRGetSystemHeap();
     if (!sys_heap) sys_heap = JKRGetCurrentHeap();
+    if (!sys_heap) return nullptr;
 
     if (src[0] == 'Y' && src[1] == 'a' && src[2] == 'z' && src[3] == '0') {
         u32 uncompressed_size = ((u32)src[4] << 24) | ((u32)src[5] << 16) | ((u32)src[6] << 8) | (u32)src[7];
-        if (uncompressed_size == 0 || uncompressed_size > 16 * 1024 * 1024) return nullptr;
+        if (uncompressed_size < 32 || uncompressed_size > 16 * 1024 * 1024) return nullptr;
 
         u8* dst = (u8*)JKRHeap::alloc(uncompressed_size, 32, sys_heap);
         if (!dst) return nullptr;
@@ -219,7 +220,10 @@ static u8* decompress_yaz0_to_system_heap(const u8* src, size_t src_size, size_t
                 u8 byte1 = src[src_pos++];
                 u8 byte2 = src[src_pos++];
                 u32 dist = (((u32)(byte1 & 0x0F)) << 8) | (u32)byte2;
-                if (dist + 1 > dst_pos) break;
+                if (dist + 1 > dst_pos) {
+                    JKRHeap::free(dst, sys_heap);
+                    return nullptr;
+                }
                 size_t copy_src = dst_pos - (dist + 1);
                 u32 num_bytes = (u32)(byte1 >> 4);
                 if (num_bytes == 0) {
@@ -235,31 +239,33 @@ static u8* decompress_yaz0_to_system_heap(const u8* src, size_t src_size, size_t
             curr_code_byte <<= 1;
             valid_bit_count--;
         }
+
+        if (dst_pos < 32 || dst[0] != 'R' || dst[1] != 'A' || dst[2] != 'R' || dst[3] != 'C') {
+            JKRHeap::free(dst, sys_heap);
+            return nullptr;
+        }
         *out_size = uncompressed_size;
         return dst;
     }
 
-    u8* copy = (u8*)JKRHeap::alloc(src_size, 32, sys_heap);
-    if (!copy) return nullptr;
-    std::memcpy(copy, src, src_size);
-    *out_size = src_size;
-    return copy;
-}
-static J3DModelData* compile_bmd_data(void* bmd_bytes) {
-    if (!bmd_bytes) return nullptr;
-    const u8* hdr = (const u8*)bmd_bytes;
-    if (hdr[0] != 'J' || hdr[1] != '3' || hdr[2] != 'D' || hdr[3] != '2') return nullptr;
+    if (src[0] == 'R' && src[1] == 'A' && src[2] == 'R' && src[3] == 'C') {
+        u8* copy = (u8*)JKRHeap::alloc(src_size, 32, sys_heap);
+        if (!copy) return nullptr;
+        std::memcpy(copy, src, src_size);
+        *out_size = src_size;
+        return copy;
+    }
 
-    J3DModelData* md = J3DModelLoaderDataBase::load(bmd_bytes, 0x00240000);
-    return md;
+    return nullptr;
 }
-
+// Etapa 1: Usa dRes_info_c::loadResource / dComIfG_setObjectRes oficial do Dusklight/Aurora
 static void ensure_darklnk_archive_loaded() {
     if (g_arc_init_attempted) return;
     g_arc_init_attempted = true;
 
     JKRHeap* sys_heap = JKRGetSystemHeap();
     if (!sys_heap) sys_heap = JKRGetCurrentHeap();
+    if (!sys_heap) return;
 
     size_t rarc_size = 0;
     u8* rarc_buffer = decompress_yaz0_to_system_heap(g_darklnk_arc_data, g_darklnk_arc_size, &rarc_size);
@@ -272,15 +278,45 @@ static void ensure_darklnk_archive_loaded() {
         return;
     }
 
+    // Registra o archive diretamente no dRes_control_c oficial do jogo para que
+    // o Aurora traduza as texturas e Display Lists de GC para PC sem crash!
+    dRes_info_c* res_info = dComIfG_getObjectResInfo("DarkLnk");
+    if (!res_info) {
+        // Procura um slot livre na tabela mObjectInfo do dRes_control_c
+        dRes_info_c* obj_table = g_dComIfG_gameInfo.mResControl.mObjectInfo;
+        for (int s = 0; s < 128; ++s) {
+            if (obj_table[s].getCount() == 0 && obj_table[s].getArchive() == nullptr) {
+                if (obj_table[s].set("DarkLnk", g_darklnk_arc, 0, sys_heap)) {
+                    res_info = &obj_table[s];
+                }
+                break;
+            }
+        }
+    }
+
+    if (!res_info) {
+        return;
+    }
+
     u16 max_joints = 0;
-    for (u16 idx = 0; idx < 32 && g_loaded_model_count < 8; ++idx) {
-        void* bmd_bytes = g_darklnk_arc->getIdxResource(idx);
-        if (!bmd_bytes) continue;
+    u32 file_count = g_darklnk_arc->getCountFile();
+    if (file_count > 32) file_count = 32;
 
-        J3DModelData* md = compile_bmd_data(bmd_bytes);
-        if (!md) continue;
+    for (u16 idx = 0; idx < file_count && g_loaded_model_count < 8; ++idx) {
+        void* res_ptr = dComIfG_getObjectRes("DarkLnk", idx);
+        if (!res_ptr) continue;
 
+        // Verifica se o recurso ja foi convertido para J3DModelData valido
+        void* raw_ptr = g_darklnk_arc->getIdxResource(idx);
+        if (raw_ptr) {
+            const u8* hdr = (const u8*)raw_ptr;
+            if (hdr[0] != 'J' || hdr[1] != '3' || hdr[2] != 'D' || hdr[3] != '2') continue;
+        }
+
+        J3DModelData* md = (J3DModelData*)res_ptr;
         u16 jnum = md->getJointNum();
+        if (jnum == 0 || jnum > 256) continue;
+
         if (jnum > max_joints) {
             max_joints = jnum;
             g_loaded_body_idx = g_loaded_model_count;
@@ -298,6 +334,7 @@ static void gx_draw_tapered_part(
     float hy,
     u8 r, u8 g, u8 b
 ) {
+    if (!parent_mtx) return;
     mDoMtx_stack_c::copy(parent_mtx);
     mDoMtx_stack_c::transM(ox, oy, oz);
     if (rx != 0 || ry != 0 || rz != 0) {
@@ -454,7 +491,7 @@ static int clone_actor_create(void* ptr) {
     fopAcM_ct(self, DarkCloneActor);
 
     ensure_darklnk_archive_loaded();
-    fopAcM_entrySolidHeap(self, clone_create_heap, 0xA0000);
+    fopAcM_entrySolidHeap(self, clone_create_heap, 0x200000);
 
     self->slot_index = (int)(fopAcM_GetParam(self) & 0xFF);
     self->hp = CLONE_MAX_HP;
@@ -933,5 +970,4 @@ svc_actor->unregister_actor(mod_ctx, g_clone_actor_handle);
 g_clone_actor_handle = 0;
 }
 return MOD_OK;
-}
 }
