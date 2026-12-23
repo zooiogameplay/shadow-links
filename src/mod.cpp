@@ -287,8 +287,10 @@ static void init_clone_bck_animations(DarkCloneActor* self) {
         }
     }
 
-    if (svc_log) {
-        svc_log->info(mod_ctx, "DarkClone BCK carregados: %d/24", found_count);
+        if (svc_log) {
+        char log_buf[64];
+        std::snprintf(log_buf, sizeof(log_buf), "DarkClone BCK carregados: %d/24", found_count);
+        svc_log->info(mod_ctx, log_buf);
     }
 
     if (!fallback) return;
