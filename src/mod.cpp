@@ -6,8 +6,6 @@
 #include "JSystem/J3DGraphBase/J3DDrawBuffer.h"
 #include "JSystem/J3DGraphBase/J3DPacket.h"
 #include "JSystem/J3DGraphBase/J3DSys.h"
-#include "JSystem/JKernel/JKRArchive.h"
-#include "JSystem/JKernel/JKRHeap.h"
 #include "d/actor/d_a_alink.h"
 #include "d/d_bg_s.h"
 #include "d/d_bg_s_gnd_chk.h"
@@ -32,8 +30,8 @@ DEFINE_MOD();
 IMPORT_SERVICE(LogService, svc_log);
 IMPORT_SERVICE(ActorService, svc_actor);
 
-// Nome do slot oficial na FST que sera interceptado por overlay/res/Object/Ralis.arc
-static constexpr const char* OVERLAY_ARC_NAME = "Ralis";
+// Arquivo oficial da FST interceptado por overlay/res/Object/D_Lnk.arc
+static constexpr const char* CUSTOM_ARC_NAME = "D_Lnk";
 
 static constexpr int MAX_CLONES = 7;
 static constexpr int MAX_TARGETS = 64;
@@ -68,9 +66,12 @@ struct TargetList {
 };
 
 struct DarkCloneActor : public fopAc_ac_c {
+    request_of_phase_process_class res_phase;
     J3DModel* body_model;
-    J3DModel* sub_models[4];
-    int sub_model_count;
+    J3DModel* head_model;
+    J3DModel* face_model;
+    J3DModel* hands_model;
+    bool models_initialized;
     dCcD_Stts cc_stts;
     dCcD_Sph at_sph;
     dCcD_Sph tg_sph;
@@ -105,12 +106,6 @@ static bool g_summon_btn_was_pressed = false;
 
 static CloneBatchDrawPacket g_batch_packet;
 static int g_batch_drawn_tick = -1;
-
-static J3DModelData* g_loaded_model_datas[8] = {nullptr};
-static int g_loaded_model_count = 0;
-static int g_loaded_body_idx = -1;
-static bool g_arc_set_called = false;
-static bool g_arc_parsed = false;
 
 static const dCcD_SrcSph s_at_sph_src = {
     {
@@ -180,60 +175,61 @@ static float resolve_ground_height(const cXyz& pos, float fallback_y) {
     return fallback_y;
 }
 
-static void poll_overlay_darklink_archive() {
-    if (g_arc_parsed) return;
 
-    JKRHeap* sys_heap = JKRGetSystemHeap();
-    if (!sys_heap) sys_heap = JKRGetCurrentHeap();
-    if (!sys_heap) return;
+static J3DModelData* find_bmd_in_custom_arc(const char* name_a, const char* name_b, const char* name_c) {
+    const char* candidates[3] = {name_a, name_b, name_c};
+    for (int i = 0; i < 3; ++i) {
+        if (!candidates[i]) continue;
+        void* res = dComIfG_getObjectRes(CUSTOM_ARC_NAME, candidates[i]);
+        if (res) {
+            return (J3DModelData*)res;
+        }
+    }
+    return nullptr;
+}
 
-    if (!g_arc_set_called) {
-        if (dComIfG_getObjectResInfo(OVERLAY_ARC_NAME) != nullptr) {
-            g_arc_set_called = true;
-        } else if (dComIfG_setObjectRes(OVERLAY_ARC_NAME, 0, sys_heap) != 0) {
-            g_arc_set_called = true;
-        } else {
-            return;
+static int clone_create_heap(fopAc_ac_c* actor_ptr) {
+    DarkCloneActor* self = (DarkCloneActor*)actor_ptr;
+    self->body_model = nullptr;
+    self->head_model = nullptr;
+    self->face_model = nullptr;
+    self->hands_model = nullptr;
+
+    J3DModelData* body_md = find_bmd_in_custom_arc("bmdr/body.bmd", "body.bmd", "bmdv/body.bmd");
+    if (!body_md) {
+        for (u16 idx = 0; idx < 12; ++idx) {
+            void* r = dComIfG_getObjectRes(CUSTOM_ARC_NAME, idx);
+            if (r) {
+                J3DModelData* cand = (J3DModelData*)r;
+                if (cand->getJointNum() >= 15 && cand->getJointNum() < 200) {
+                    body_md = cand;
+                    break;
+                }
+            }
         }
     }
 
-    int sync_st = dComIfG_syncObjectRes(OVERLAY_ARC_NAME);
-    if (sync_st < 0) {
-        g_arc_parsed = true;
-        return;
-    }
-    if (sync_st > 0) {
-        return;
-    }
+    if (!body_md) return 0;
 
-    g_arc_parsed = true;
-    dRes_info_c* res_info = dComIfG_getObjectResInfo(OVERLAY_ARC_NAME);
-    if (!res_info || !res_info->getArchive()) {
-        return;
+    self->body_model = mDoExt_J3DModel__create(body_md, 0x80000, 0x11000084);
+    if (!self->body_model) return 0;
+
+    J3DModelData* head_md = find_bmd_in_custom_arc("bmdr/head.bmd", "head.bmd", "bmdv/head.bmd");
+    if (head_md) {
+        self->head_model = mDoExt_J3DModel__create(head_md, 0x80000, 0x11000084);
     }
 
-    JKRArchive* arc = res_info->getArchive();
-    u16 max_joints = 0;
-    for (u16 idx = 0; idx < 16 && g_loaded_model_count < 8; ++idx) {
-        void* raw_ptr = arc->getIdxResource(idx);
-        if (!raw_ptr) continue;
-
-        const u8* hdr = (const u8*)raw_ptr;
-        if (hdr[0] != 'J' || hdr[1] != '3' || hdr[2] != 'D' || hdr[3] != '2') continue;
-
-        void* res_ptr = dComIfG_getObjectRes(OVERLAY_ARC_NAME, idx);
-        if (!res_ptr) continue;
-
-        J3DModelData* md = (J3DModelData*)res_ptr;
-        u16 jnum = md->getJointNum();
-        if (jnum == 0 || jnum > 256) continue;
-
-        if (jnum > max_joints) {
-            max_joints = jnum;
-            g_loaded_body_idx = g_loaded_model_count;
-        }
-        g_loaded_model_datas[g_loaded_model_count++] = md;
+    J3DModelData* face_md = find_bmd_in_custom_arc("bmdr/face.bmd", "face.bmd", "bmdv/face.bmd");
+    if (face_md) {
+        self->face_model = mDoExt_J3DModel__create(face_md, 0x80000, 0x11000084);
     }
+
+    J3DModelData* hands_md = find_bmd_in_custom_arc("bmdr/hands.bmd", "hands.bmd", "bmdv/hands.bmd");
+    if (hands_md) {
+        self->hands_model = mDoExt_J3DModel__create(hands_md, 0x80000, 0x11000084);
+    }
+
+    return 1;
 }
 
 static void gx_draw_tapered_part(
@@ -382,10 +378,9 @@ static void draw_clone_weapons_and_fallback(DarkCloneActor* self) {
     gx_draw_tapered_part(sw_mtx, 0.0f, 0.0f, 71.0f, 0, 0, 0, 0.2f, 5.8f, 2.6f, 5.8f, 1.1f, 185, 75, 255);
 
     s16 shield_yaw = self->is_guarding ? 1500 : 4800;
-    float shield_x = self->is_guarding ? -8.0f : -18.5f;
-    float shield_z = self->is_guarding ? 18.0f : 10.0f;
-
-    gx_draw_tapered_part(root, -18.0f, 110.0f, 3.0f, -3500, 0, 1200, 4.2f, 4.2f, 3.6f, 3.6f, 12.0f, tr, tg, tb);
+float shield_x = self->is_guarding ? -8.0f : -18.5f;
+float shield_z = self->is_guarding ? 18.0f : 10.0f;
+gx_draw_tapered_part(root, -18.0f, 110.0f, 3.0f, -3500, 0, 1200, 4.2f, 4.2f, 3.6f, 3.6f, 12.0f, tr, tg, tb);
 gx_draw_tapered_part(root, shield_x, 106.0f, shield_z, 0, shield_yaw, 0, 13.5f, 1.8f, 15.4f, 1.8f, 11.5f, 22, 28, 52);
 gx_draw_tapered_part(root, shield_x, 86.0f,  shield_z, 0, shield_yaw, 0, 15.4f, 1.8f, 3.2f, 1.8f, 11.0f, 22, 28, 52);
 gx_draw_tapered_part(root, shield_x, 98.0f, shield_z + 1.8f, 0, shield_yaw, 0, 4.8f, 0.6f, 4.8f, 0.6f, 5.8f, 140, 35, 55);
@@ -422,33 +417,16 @@ draw_clone_weapons_and_fallback(clone);
 }
 j3dSys.reinitGX();
 GXSetNumIndStages(0);
-}static int clone_create_heap(fopAc_ac_c* actor_ptr) {
-    DarkCloneActor* self = (DarkCloneActor*)actor_ptr;
-    self->body_model = nullptr;
-    self->sub_model_count = 0;
-    for (int i = 0; i < 4; ++i) self->sub_models[i] = nullptr;
-
-    if (g_loaded_model_count == 0 || g_loaded_body_idx < 0) return 0;
-
-    self->body_model = mDoExt_J3DModel__create(g_loaded_model_datas[g_loaded_body_idx], 0x80000, 0x11000084);
-    if (!self->body_model) return 0;
-
-    for (int i = 0; i < g_loaded_model_count && self->sub_model_count < 4; ++i) {
-        if (i == g_loaded_body_idx) continue;
-        J3DModel* sub = mDoExt_J3DModel__create(g_loaded_model_datas[i], 0x80000, 0x11000084);
-        if (sub) {
-            self->sub_models[self->sub_model_count++] = sub;
-        }
-    }
-    return 1;
-}
-
-static int clone_actor_create(void* ptr) {
+}static int clone_actor_create(void* ptr) {
     DarkCloneActor* self = (DarkCloneActor*)ptr;
     fopAcM_ct(self, DarkCloneActor);
 
-    poll_overlay_darklink_archive();
-    fopAcM_entrySolidHeap(self, clone_create_heap, 0x200000);
+    std::memset(&self->res_phase, 0, sizeof(self->res_phase));
+    self->body_model = nullptr;
+    self->head_model = nullptr;
+    self->face_model = nullptr;
+    self->hands_model = nullptr;
+    self->models_initialized = false;
 
     self->slot_index = (int)(fopAcM_GetParam(self) & 0xFF);
     self->hp = CLONE_MAX_HP;
@@ -475,9 +453,6 @@ static int clone_actor_create(void* ptr) {
     self->tg_sph.Set(s_tg_sph_src);
     self->tg_sph.SetStts(&self->cc_stts);
 
-    if (self->body_model) {
-        fopAcM_SetMtx(self, self->body_model->getBaseTRMtx());
-    }
     fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
     fopAcM_setCullSizeBox(self, -500.0f, -200.0f, -500.0f, 500.0f, 500.0f, 500.0f);
     fopAcM_setCullSizeFar(self, 10000.0f);
@@ -489,7 +464,9 @@ static int clone_actor_is_delete(void*) {
     return 1;
 }
 
-static int clone_actor_delete(void*) {
+static int clone_actor_delete(void* ptr) {
+    DarkCloneActor* self = (DarkCloneActor*)ptr;
+    dComIfG_resDelete(&self->res_phase, CUSTOM_ARC_NAME);
     return 1;
 }
 
@@ -597,6 +574,19 @@ static int clone_actor_execute(void* ptr) {
         }
         fopAcM_delete(self);
         return 1;
+    }
+
+    // Carregamento oficial seguro do overlay/res/Object/D_Lnk.arc via dComIfG_resLoad
+    if (!self->models_initialized) {
+        int res_state = dComIfG_resLoad(&self->res_phase, CUSTOM_ARC_NAME);
+        if (res_state == cPhs_COMPLEATE_e) {
+            self->models_initialized = true;
+            if (fopAcM_entrySolidHeap(self, clone_create_heap, 0x200000) && self->body_model) {
+                fopAcM_SetMtx(self, self->body_model->getBaseTRMtx());
+            }
+        } else if (res_state == cPhs_ERROR_e || res_state == cPhs_UNK3_e) {
+            self->models_initialized = true;
+        }
     }
 
     self->anim_tick++;
@@ -797,38 +787,34 @@ static int clone_actor_draw(void* ptr) {
 DarkCloneActor* self = (DarkCloneActor*)ptr;
 if (self->body_model && self->body_model->getModelData()) {
 g_env_light.settingTevStruct(0, &self->current.pos, &self->tevStr);
-self->tevStr.AmbCol.r = 10;
-self->tevStr.AmbCol.g = 10;
-self->tevStr.AmbCol.b = 16;
-self->tevStr.TevColor.r = -92;
-self->tevStr.TevColor.g = -92;
-self->tevStr.TevColor.b = -80;
 g_env_light.setLightTevColorType_MAJI(self->body_model, &self->tevStr);
 mDoExt_modelEntryDL(self->body_model);
 u16 body_jnum = self->body_model->getModelData()->getJointNum();
 u16 head_idx = (JOINT_HEAD < body_jnum) ? JOINT_HEAD : 0;
 MtxP head_mtx = self->body_model->getAnmMtx(head_idx);
-for (int i = 0; i < self->sub_model_count; ++i) {
-J3DModel* sub = self->sub_models[i];
-if (!sub || !sub->getModelData()) continue;
-u16 sub_jnum = sub->getModelData()->getJointNum();
-if (sub_jnum == body_jnum) {
-sub->setBaseTRMtx(self->body_model->getBaseTRMtx());
-for (u16 j = 0; j < sub_jnum; ++j) {
-if (self->body_model->getAnmMtx(j) && sub->getAnmMtx(j)) {
-cMtx_copy(self->body_model->getAnmMtx(j), sub->getAnmMtx(j));
+if (self->head_model && head_mtx) {
+self->head_model->setBaseTRMtx(head_mtx);
+self->head_model->calc();
+g_env_light.setLightTevColorType_MAJI(self->head_model, &self->tevStr);
+mDoExt_modelEntryDL(self->head_model);
+}
+if (self->face_model && head_mtx) {
+self->face_model->setBaseTRMtx(head_mtx);
+self->face_model->calc();
+g_env_light.setLightTevColorType_MAJI(self->face_model, &self->tevStr);
+mDoExt_modelEntryDL(self->face_model);
+}
+if (self->hands_model && self->hands_model->getModelData()) {
+u16 hj = self->hands_model->getModelData()->getJointNum();
+u16 cj = (hj < body_jnum) ? hj : body_jnum;
+self->hands_model->setBaseTRMtx(self->body_model->getBaseTRMtx());
+for (u16 j = 0; j < cj; ++j) {
+if (self->body_model->getAnmMtx(j) && self->hands_model->getAnmMtx(j)) {
+cMtx_copy(self->body_model->getAnmMtx(j), self->hands_model->getAnmMtx(j));
 }
 }
-} else if (head_mtx) {
-sub->setBaseTRMtx(head_mtx);
-for (u16 j = 0; j < sub_jnum; ++j) {
-if (sub->getAnmMtx(j)) {
-cMtx_copy(head_mtx, sub->getAnmMtx(j));
-}
-}
-}
-g_env_light.setLightTevColorType_MAJI(sub, &self->tevStr);
-mDoExt_modelEntryDL(sub);
+g_env_light.setLightTevColorType_MAJI(self->hands_model, &self->tevStr);
+mDoExt_modelEntryDL(self->hands_model);
 }
 }
 if (g_batch_drawn_tick != self->anim_tick) {
@@ -912,7 +898,6 @@ if (link != g_last_link_instance) {
 clear_all_active_clones();
 g_last_link_instance = link;
 }
-poll_overlay_darklink_archive();
 bool pressed_now = is_summon_button_pressed();
 if (pressed_now && !g_summon_btn_was_pressed) {
 spawn_real_clone_actor(link);
@@ -922,11 +907,6 @@ return MOD_OK;
 }
 MOD_EXPORT ModResult mod_shutdown(ModError*) {
 clear_all_active_clones();
-if (g_arc_set_called) {
-dComIfG_deleteObjectResMain(OVERLAY_ARC_NAME);
-g_arc_set_called = false;
-g_arc_parsed = false;
-}
 if (svc_actor && g_clone_actor_handle != 0) {
 svc_actor->unregister_actor(mod_ctx, g_clone_actor_handle);
 g_clone_actor_handle = 0;
