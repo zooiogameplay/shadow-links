@@ -7,7 +7,6 @@
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
 #include "JSystem/J3DGraphBase/J3DShape.h"
 #include "JSystem/J3DGraphBase/J3DSys.h"
-#include "JSystem/J3DGraphLoader/J3DAnmLoader.h"
 #include "d/actor/d_a_alink.h"
 #include "d/d_bg_s.h"
 #include "d/d_bg_s_gnd_chk.h"
@@ -95,7 +94,6 @@ struct TargetList {
 };
 
 struct DarkCloneActor : public fopAc_ac_c {
-    request_of_phase_process_class res_phase;
     J3DModel* body_model;
     J3DModel* head_model;
     J3DModel* face_model;
@@ -139,6 +137,8 @@ static ActorHandle g_clone_actor_handle = 0;
 static ActorId g_clone_ids[MAX_CLONES] = {0};
 static daAlink_c* g_last_link_instance = nullptr;
 static bool g_summon_btn_was_pressed = false;
+static request_of_phase_process_class g_dlnk_res_phase{};
+static bool g_dlnk_arc_ready = false;
 
 static const dCcD_SrcSph s_at_sph_src = {
     {
@@ -229,7 +229,7 @@ static J3DModelData* find_bmd_in_arc(const char* arc_name, const char* name_a, c
     return nullptr;
 }
 
-static J3DAnmTransform* load_parsed_bck_exact(const char* name_a, const char* name_b = nullptr, const char* name_c = nullptr) {
+static J3DAnmTransform* get_rarc_bck_direct(const char* name_a, const char* name_b = nullptr, const char* name_c = nullptr) {
     char buf_bck[64];
     const char* raw_names[3] = {name_a, name_b, name_c};
     for (int n = 0; n < 3; ++n) {
@@ -239,17 +239,9 @@ static J3DAnmTransform* load_parsed_bck_exact(const char* name_a, const char* na
         for (int c = 0; c < 2; ++c) {
             void* res = dComIfG_getObjectRes(CUSTOM_ARC_NAME, candidates[c]);
             if (res) {
-                const u8* hdr = (const u8*)res;
-                if (hdr[0] == 'J' && hdr[1] == '3' && hdr[2] == 'D' && hdr[3] == '1') {
-                    J3DAnmTransform* loaded = (J3DAnmTransform*)J3DAnmLoaderDataBase::load(res);
-                    if (loaded && loaded->getFrameMax() > 0 && loaded->getFrameMax() < 10000) {
-                        return loaded;
-                    }
-                } else {
-                    J3DAnmTransform* already = (J3DAnmTransform*)res;
-                    if (already->getFrameMax() > 0 && already->getFrameMax() < 10000) {
-                        return already;
-                    }
+                J3DAnmTransform* anm = (J3DAnmTransform*)res;
+                if (anm->getFrameMax() > 0 && anm->getFrameMax() < 10000) {
+                    return anm;
                 }
             }
         }
@@ -261,53 +253,44 @@ static void init_clone_bck_animations(DarkCloneActor* self) {
     self->bck_ready = false;
     for (int i = 0; i < ANIM_COUNT; ++i) self->cached_bcks[i] = nullptr;
 
-    self->cached_bcks[ANIM_IDLE_ARMED]      = load_parsed_bck_exact("waits.bck", "waitst.bck");
-    self->cached_bcks[ANIM_IDLE_UNARMED]    = load_parsed_bck_exact("waitb.bck", "waitf.bck", "swaita.bck");
-    self->cached_bcks[ANIM_RUN_ARMED]       = load_parsed_bck_exact("dashs.bck", "walks.bck");
-    self->cached_bcks[ANIM_RUN_UNARMED]     = load_parsed_bck_exact("dasha.bck", "dashb.bck");
-    self->cached_bcks[ANIM_ROLL]            = load_parsed_bck_exact("rollf.bck", "rollfgood.bck");
-    self->cached_bcks[ANIM_GUARD]           = load_parsed_bck_exact("at.bck", "atb.bck");
-    self->cached_bcks[ANIM_GUARD_HIT]       = load_parsed_bck_exact("atdefs.bck", "atdefl.bck", "atdefr.bck");
-    self->cached_bcks[ANIM_SLASH_1]         = load_parsed_bck_exact("cuta.bck", "cutfl.bck");
-    self->cached_bcks[ANIM_SLASH_2]         = load_parsed_bck_exact("cutfr.bck", "cutdl.bck");
-    self->cached_bcks[ANIM_ENDING_BLOW]     = load_parsed_bck_exact("cutjst.bck", "cutjed.bck");
-    self->cached_bcks[ANIM_SHIELD_BASH]     = load_parsed_bck_exact("atgpush.bck", "atgpushre.bck");
-    self->cached_bcks[ANIM_BACK_SLICE]      = load_parsed_bck_exact("cutr.bck", "cutl.bck");
-    self->cached_bcks[ANIM_HELM_SPLITTER]   = load_parsed_bck_exact("cuthtp.bck", "cuthtb.bck");
-    self->cached_bcks[ANIM_MORTAL_DRAW]     = load_parsed_bck_exact("cuttp.bck", "cuttpwfb.bck");
-    self->cached_bcks[ANIM_JUMP_STRIKE]     = load_parsed_bck_exact("cuttj.bck", "jumpst.bck");
-    self->cached_bcks[ANIM_SPIN_ATTACK]     = load_parsed_bck_exact("cutu.bck", "cutued.bck");
-    self->cached_bcks[ANIM_HURT_ARMED]      = load_parsed_bck_exact("damsw.bck", "damswf.bck");
-    self->cached_bcks[ANIM_HURT_UNARMED]    = load_parsed_bck_exact("dam.bck", "damf.bck");
-    self->cached_bcks[ANIM_KNOCKDOWN_FRONT] = load_parsed_bck_exact("damff.bck", "damf.bck");
-    self->cached_bcks[ANIM_KNOCKDOWN_BACK]  = load_parsed_bck_exact("damfb.bck", "damb.bck");
-    self->cached_bcks[ANIM_GETUP_FRONT]     = load_parsed_bck_exact("damffup.bck", "damfbup.bck");
-    self->cached_bcks[ANIM_GETUP_BACK]      = load_parsed_bck_exact("damfbup.bck", "damffup.bck");
-    self->cached_bcks[ANIM_DRAW_WEAPON]     = load_parsed_bck_exact("changeatow.bck", "wfchangeatow.bck");
-    self->cached_bcks[ANIM_SHEATHE_WEAPON]  = load_parsed_bck_exact("changewtoa.bck", "wfchangewtoa.bck");
+    self->cached_bcks[ANIM_IDLE_ARMED]      = get_rarc_bck_direct("waits.bck", "waitst.bck");
+    self->cached_bcks[ANIM_IDLE_UNARMED]    = get_rarc_bck_direct("waitb.bck", "waitf.bck", "swaita.bck");
+    self->cached_bcks[ANIM_RUN_ARMED]       = get_rarc_bck_direct("dashs.bck", "walks.bck");
+    self->cached_bcks[ANIM_RUN_UNARMED]     = get_rarc_bck_direct("dasha.bck", "dashb.bck");
+    self->cached_bcks[ANIM_ROLL]            = get_rarc_bck_direct("rollf.bck", "rollfgood.bck");
+    self->cached_bcks[ANIM_GUARD]           = get_rarc_bck_direct("at.bck", "atb.bck");
+    self->cached_bcks[ANIM_GUARD_HIT]       = get_rarc_bck_direct("atdefs.bck", "atdefl.bck", "atdefr.bck");
+    self->cached_bcks[ANIM_SLASH_1]         = get_rarc_bck_direct("cuta.bck", "cutfl.bck");
+    self->cached_bcks[ANIM_SLASH_2]         = get_rarc_bck_direct("cutfr.bck", "cutdl.bck");
+    self->cached_bcks[ANIM_ENDING_BLOW]     = get_rarc_bck_direct("cutjst.bck", "cutjed.bck");
+    self->cached_bcks[ANIM_SHIELD_BASH]     = get_rarc_bck_direct("atgpush.bck", "atgpushre.bck");
+    self->cached_bcks[ANIM_BACK_SLICE]      = get_rarc_bck_direct("cutr.bck", "cutl.bck");
+    self->cached_bcks[ANIM_HELM_SPLITTER]   = get_rarc_bck_direct("cuthtp.bck", "cuthtb.bck");
+    self->cached_bcks[ANIM_MORTAL_DRAW]     = get_rarc_bck_direct("cuttp.bck", "cuttpwfb.bck");
+    self->cached_bcks[ANIM_JUMP_STRIKE]     = get_rarc_bck_direct("cuttj.bck", "jumpst.bck");
+    self->cached_bcks[ANIM_SPIN_ATTACK]     = get_rarc_bck_direct("cutu.bck", "cutued.bck");
+    self->cached_bcks[ANIM_HURT_ARMED]      = get_rarc_bck_direct("damsw.bck", "damswf.bck");
+    self->cached_bcks[ANIM_HURT_UNARMED]    = get_rarc_bck_direct("dam.bck", "damf.bck");
+    self->cached_bcks[ANIM_KNOCKDOWN_FRONT] = get_rarc_bck_direct("damff.bck", "damf.bck");
+    self->cached_bcks[ANIM_KNOCKDOWN_BACK]  = get_rarc_bck_direct("damfb.bck", "damb.bck");
+    self->cached_bcks[ANIM_GETUP_FRONT]     = get_rarc_bck_direct("damffup.bck", "damfbup.bck");
+    self->cached_bcks[ANIM_GETUP_BACK]      = get_rarc_bck_direct("damfbup.bck", "damffup.bck");
+    self->cached_bcks[ANIM_DRAW_WEAPON]     = get_rarc_bck_direct("changeatow.bck", "wfchangeatow.bck");
+    self->cached_bcks[ANIM_SHEATHE_WEAPON]  = get_rarc_bck_direct("changewtoa.bck", "wfchangewtoa.bck");
 
     J3DAnmTransform* fallback = nullptr;
+    int found_count = 0;
     for (int i = 0; i < ANIM_COUNT; ++i) {
         if (self->cached_bcks[i]) {
-            fallback = self->cached_bcks[i];
-            break;
+            if (!fallback) fallback = self->cached_bcks[i];
+            found_count++;
         }
     }
-    if (!fallback) {
-        for (u16 idx = 0; idx < 1000; ++idx) {
-            void* r = dComIfG_getObjectRes(CUSTOM_ARC_NAME, idx);
-            if (r) {
-                const u8* hdr = (const u8*)r;
-                if (hdr[0] == 'J' && hdr[1] == '3' && hdr[2] == 'D' && hdr[3] == '1') {
-                    J3DAnmTransform* loaded = (J3DAnmTransform*)J3DAnmLoaderDataBase::load(r);
-                    if (loaded && loaded->getFrameMax() > 0 && loaded->getFrameMax() < 10000) {
-                        fallback = loaded;
-                        break;
-                    }
-                }
-            }
-        }
+
+    if (svc_log) {
+        svc_log->info(mod_ctx, "DarkClone BCK carregados: %d/24", found_count);
     }
+
     if (!fallback) return;
 
     for (int i = 0; i < ANIM_COUNT; ++i) {
@@ -329,7 +312,7 @@ static void set_clone_anim_state(DarkCloneActor* self, CloneAnimState next_state
 
     if (self->current_anim != next_state) {
         self->current_anim = next_state;
-        self->bck_anm.init(target_bck, 0, loop_mode, speed, 0, -1, true);
+        self->bck_anm.init(target_bck, 1, loop_mode, speed, 0, -1, true);
     } else {
         self->bck_anm.setPlaySpeed(speed);
     }
@@ -345,22 +328,7 @@ static int clone_create_heap(fopAc_ac_c* actor_ptr) {
     self->bck_ready = false;
 
     J3DModelData* body_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/body.bmd", "body.bmd", "bmdv/body.bmd");
-    if (!body_md) {
-        for (u16 idx = 0; idx < 12; ++idx) {
-            void* r = dComIfG_getObjectRes(CUSTOM_ARC_NAME, idx);
-            if (r) {
-                const u8* hdr = (const u8*)r;
-                if (hdr[0] == 'J' && hdr[1] == '3' && hdr[2] == 'D' && hdr[3] == '2') {
-                    J3DModelData* cand = (J3DModelData*)r;
-                    if (cand->getJointNum() >= 15 && cand->getJointNum() < 200) {
-                        body_md = cand;
-                        break;
-                    }
-                }
-            }
-        }
-    }
-
+    if (!body_md) body_md = find_bmd_in_arc("Alink", "bmdr/al.bmd", "bmdv/al.bmd", "al.bmd");
     if (!body_md) return 0;
 
     self->body_model = mDoExt_J3DModel__create(body_md, 0x0, 0x11000084);
@@ -386,13 +354,10 @@ static int clone_create_heap(fopAc_ac_c* actor_ptr) {
         for (u16 idx = 0; idx < 35; ++idx) {
             void* r = dComIfG_getObjectRes("Alink", idx);
             if (r && r != sw_md) {
-                const u8* hdr = (const u8*)r;
-                if (hdr[0] == 'J' && hdr[1] == '3' && hdr[2] == 'D' && hdr[3] == '2') {
-                    J3DModelData* cand = (J3DModelData*)r;
-                    if (cand->getJointNum() >= 1 && cand->getJointNum() <= 4 && cand->getMaterialNum() <= 4) {
-                        shd_md = cand;
-                        break;
-                    }
+                J3DModelData* cand = (J3DModelData*)r;
+                if (cand->getJointNum() >= 1 && cand->getJointNum() <= 4 && cand->getMaterialNum() <= 4) {
+                    shd_md = cand;
+                    break;
                 }
             }
         }
@@ -407,7 +372,6 @@ static int clone_actor_create(void* ptr) {
     DarkCloneActor* self = (DarkCloneActor*)ptr;
     fopAcM_ct(self, DarkCloneActor);
 
-    std::memset(&self->res_phase, 0, sizeof(self->res_phase));
     self->body_model = nullptr;
     self->head_model = nullptr;
     self->face_model = nullptr;
@@ -461,9 +425,7 @@ static int clone_actor_is_delete(void*) {
     return 1;
 }
 
-static int clone_actor_delete(void* ptr) {
-    DarkCloneActor* self = (DarkCloneActor*)ptr;
-    dComIfG_resDelete(&self->res_phase, CUSTOM_ARC_NAME);
+static int clone_actor_delete(void*) {
     return 1;
 }
 static int get_link_exact_sword_damage() {
@@ -598,15 +560,10 @@ static int clone_actor_execute(void* ptr) {
 
     fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
 
-    if (!self->models_initialized) {
-        int res_state = dComIfG_resLoad(&self->res_phase, CUSTOM_ARC_NAME);
-        if (res_state == cPhs_COMPLEATE_e) {
-            self->models_initialized = true;
-            if (fopAcM_entrySolidHeap(self, clone_create_heap, 0x400000) && self->body_model) {
-                fopAcM_SetMtx(self, self->body_model->getBaseTRMtx());
-            }
-        } else if (res_state == cPhs_ERROR_e || res_state == cPhs_UNK3_e) {
-            self->models_initialized = true;
+    if (!self->models_initialized && g_dlnk_arc_ready) {
+        self->models_initialized = true;
+        if (fopAcM_entrySolidHeap(self, clone_create_heap, 0x400000) && self->body_model) {
+            fopAcM_SetMtx(self, self->body_model->getBaseTRMtx());
         }
     }
 
@@ -975,7 +932,7 @@ static int clone_actor_draw(void* ptr) {
     return 1;
 }
 static void spawn_real_clone_actor(daAlink_c* link) {
-    if (!svc_actor || g_clone_profile == 0) return;
+    if (!svc_actor || g_clone_profile == 0 || !g_dlnk_arc_ready) return;
 
     int slot = -1;
     for (int i = 0; i < MAX_CLONES; ++i) {
@@ -1009,64 +966,83 @@ static void spawn_real_clone_actor(daAlink_c* link) {
     params.angle.x = 0;
     params.angle.y = link->shape_angle.y;
     params.angle.z = 0;
-    params.scale.x = CLONE_SCALE
-;
-params.scale.y = CLONE_SCALE;
-params.scale.z = CLONE_SCALE;
-ActorId new_id = 0;
-if (svc_actor->create_actor(mod_ctx, g_clone_profile, &params, &new_id) == MOD_OK && new_id != 0) {
-g_clone_ids[slot] = new_id;
-link->seStartSystem(Z2SE_SY_CURSOR_OK);
+    params.scale.x = CLONE_SCALE;
+    params.scale.y = CLONE_SCALE;
+    params.scale.z = CLONE_SCALE;
+
+    ActorId new_id = 0;
+    if (svc_actor->create_actor(mod_ctx, g_clone_profile, &params, &new_id) == MOD_OK && new_id != 0) {
+        g_clone_ids[slot] = new_id;
+        link->seStartSystem(Z2SE_SY_CURSOR_OK);
+    }
 }
-}
+
 extern "C" {
+
 MOD_EXPORT ModResult mod_initialize(ModError*) {
-if (svc_actor) {
-ActorProfileDesc desc{};
-std::memcpy((char*)desc.name, "DkClone", 8);
-desc.priority_group = 7;
-desc.process_size = sizeof(DarkCloneActor);
-desc.draw_priority = fpcDwPi_ALINK_e;
-desc.status = fopAcStts_UNK_0x40000_e;
-desc.group = fopAc_ACTOR_e;
-desc.cull_type = 0;
-desc.create_function = clone_actor_create;
-desc.delete_function = clone_actor_delete;
-desc.execute_function = clone_actor_execute;
-desc.is_delete_function = clone_actor_is_delete;
-desc.draw_function = clone_actor_draw;
-if (svc_actor->register_actor(mod_ctx, &desc, &g_clone_profile, &g_clone_actor_handle) != MOD_OK) {
-return MOD_ERROR;
+    if (svc_actor) {
+        ActorProfileDesc desc{};
+        std::memcpy((char*)desc.name, "DkClone", 8);
+        desc.priority_group = 7;
+        desc.process_size = sizeof(DarkCloneActor);
+        desc.draw_priority = fpcDwPi_ALINK_e;
+        desc.status = fopAcStts_UNK_0x40000_e;
+        desc.group = fopAc_ACTOR_e;
+        desc.cull_type = 0;
+        desc.create_function = clone_actor_create;
+        desc.delete_function = clone_actor_delete;
+        desc.execute_function = clone_actor_execute;
+        desc.is_delete_function = clone_actor_is_delete;
+        desc.draw_function = clone_actor_draw;
+
+        if (svc_actor->register_actor(mod_ctx, &desc, &g_clone_profile, &g_clone_actor_handle) != MOD_OK) {
+            return MOD_ERROR;
+        }
+    }
+    return MOD_OK;
 }
-}
-return MOD_OK;
-}
+
 MOD_EXPORT ModResult mod_update(ModError*) {
-daAlink_c* link = daAlink_getAlinkActorClass();
-if (!link) {
-if (g_last_link_instance != nullptr) {
-clear_all_active_clones();
-g_last_link_instance = nullptr;
+    daAlink_c* link = daAlink_getAlinkActorClass();
+    if (!link) {
+        if (g_last_link_instance != nullptr) {
+            clear_all_active_clones();
+            g_last_link_instance = nullptr;
+        }
+        return MOD_OK;
+    }
+
+    if (!g_dlnk_arc_ready) {
+        int state = dComIfG_resLoad(&g_dlnk_res_phase, CUSTOM_ARC_NAME);
+        if (state == cPhs_COMPLEATE_e) {
+            g_dlnk_arc_ready = true;
+        }
+    }
+
+    if (link != g_last_link_instance) {
+        clear_all_active_clones();
+        g_last_link_instance = link;
+    }
+
+    bool pressed_now = is_summon_button_pressed();
+    if (pressed_now && !g_summon_btn_was_pressed) {
+        spawn_real_clone_actor(link);
+    }
+    g_summon_btn_was_pressed = pressed_now;
+    return MOD_OK;
 }
-return MOD_OK;
-}
-if (link != g_last_link_instance) {
-clear_all_active_clones();
-g_last_link_instance = link;
-}
-bool pressed_now = is_summon_button_pressed();
-if (pressed_now && !g_summon_btn_was_pressed) {
-spawn_real_clone_actor(link);
-}
-g_summon_btn_was_pressed = pressed_now;
-return MOD_OK;
-}
+
 MOD_EXPORT ModResult mod_shutdown(ModError*) {
-clear_all_active_clones();
-if (svc_actor && g_clone_actor_handle != 0) {
-svc_actor->unregister_actor(mod_ctx, g_clone_actor_handle);
-g_clone_actor_handle = 0;
+    clear_all_active_clones();
+    if (g_dlnk_arc_ready) {
+        dComIfG_resDelete(&g_dlnk_res_phase, CUSTOM_ARC_NAME);
+        g_dlnk_arc_ready = false;
+    }
+    if (svc_actor && g_clone_actor_handle != 0) {
+        svc_actor->unregister_actor(mod_ctx, g_clone_actor_handle);
+        g_clone_actor_handle = 0;
+    }
+    return MOD_OK;
 }
-return MOD_OK;
-}
+
 }
