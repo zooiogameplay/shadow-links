@@ -10,6 +10,9 @@ add_subdirectory(dusklight/sdk)
 add_mod(clones_link
     MOD_JSON
         mod.json
+    FEATURES
+        fmt
+        game
     SOURCES
         src/mod.cpp
     OVERLAY_DIR
