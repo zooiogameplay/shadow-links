@@ -2,7 +2,6 @@
 #include "mods/svc/actor.h"
 #include "mods/svc/log.hpp"
 
-#include "JSystem/J3DGraphAnimator/J3DJoint.h"
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
 #include "JSystem/J3DGraphBase/J3DMaterial.h"
 #include "JSystem/J3DGraphBase/J3DShape.h"
@@ -95,7 +94,7 @@ static ActorHandle g_clone_actor_handle = 0;
 static ActorId g_clone_ids[MAX_CLONES] = {0};
 static daAlink_c* g_last_link_instance = nullptr;
 static bool g_summon_btn_was_pressed = false;
-static DarkCloneActor* g_current_calc_clone = nullptr;
+
 static const dCcD_SrcSph s_at_sph_src = {
     {
         {0x0, {{AT_TYPE_NORMAL_SWORD, 0x2, 0x1F}, {0x0, 0x0}, 0x0}},
@@ -169,58 +168,75 @@ static void force_show_all_shapes(J3DModel* model) {
         }
     }
 }
-static int clone_joint_callback(J3DJoint* joint, int callback_type) {
-    if (callback_type != 0 || !g_current_calc_clone || !joint) return 1;
-    J3DModel* mdl = j3dSys.getModel();
-    if (!mdl) return 1;
 
-    DarkCloneActor* self = g_current_calc_clone;
-    u16 jno = joint->getJntNo();
-    MtxP cur_mtx = mdl->getAnmMtx(jno);
-    if (!cur_mtx) return 1;
+static void rotate_joint_and_children(J3DModel* mdl, u16 start_j, u16 end_j, s16 rx, s16 ry, s16 rz) {
+    if (!mdl || !mdl->getModelData()) return;
+    u16 jnum = mdl->getModelData()->getJointNum();
+    if (start_j >= jnum) return;
+    MtxP pivot = mdl->getAnmMtx(start_j);
+    if (!pivot) return;
+
+    float px = pivot[0][3];
+    float py = pivot[1][3];
+    float pz = pivot[2][3];
+
+    mDoMtx_stack_c::transS(px, py, pz);
+    mDoMtx_stack_c::ZXYrotM(rx, ry, rz);
+    mDoMtx_stack_c::transM(-px, -py, -pz);
+    Mtx rot_around_pivot;
+    cMtx_copy(mDoMtx_stack_c::get(), rot_around_pivot);
+
+    for (u16 j = start_j; j <= end_j && j < jnum; ++j) {
+        MtxP jm = mdl->getAnmMtx(j);
+        if (jm) {
+            cMtx_concat(rot_around_pivot, jm, jm);
+        }
+    }
+}
+
+static void deform_clone_skeleton_pose(DarkCloneActor* self) {
+    J3DModel* mdl = self->body_model;
+    if (!mdl || !mdl->getModelData()) return;
+    u16 jnum = mdl->getModelData()->getJointNum();
+    if (jnum < 25) return;
 
     float t = (float)self->anim_tick * 0.14f + (float)self->slot_index * 0.8f;
     float breath = std::sin(t);
 
-    mDoMtx_stack_c::copy(cur_mtx);
+    s16 torso_pitch = self->is_moving ? 1600 : 650;
+    s16 torso_yaw = 0;
+    if (self->is_slashing_now) {
+        float slash_t = (float)(CLONE_ATTACK_COOLDOWN - self->attack_timer) / 22.0f;
+        torso_yaw = (s16)(std::sin(slash_t * 3.14159f) * 4800.0f);
+        torso_pitch = 2200;
+    }
+    rotate_joint_and_children(mdl, 1, 22, torso_pitch, torso_yaw, 0);
 
-    if (jno >= 1 && jno <= 3) {
-        s16 pitch = self->is_moving ? 650 : 280;
-        s16 yaw = 0;
-        if (self->is_slashing_now) {
-            float slash_t = (float)(CLONE_ATTACK_COOLDOWN - self->attack_timer) / 22.0f;
-            yaw = (s16)(std::sin(slash_t * 3.14159f) * 1800.0f);
-            pitch = 900;
-        }
-        mDoMtx_stack_c::ZXYrotM(pitch, yaw, 0);
-    } else if (jno == 11) {
-        s16 arm_z = -9800;
-        s16 arm_x = -2400 + (s16)(breath * 450.0f);
-        s16 arm_y = 2200;
-        if (self->is_slashing_now) {
-            float slash_t = (float)(CLONE_ATTACK_COOLDOWN - self->attack_timer) / 22.0f;
-            arm_x = (s16)(-12500.0f + slash_t * 23000.0f);
-            arm_z = -4800;
-            arm_y = (s16)(4800.0f - slash_t * 9600.0f);
-        }
-        mDoMtx_stack_c::ZXYrotM(arm_x, arm_y, arm_z);
-    } else if (jno == 13) {
-        mDoMtx_stack_c::ZXYrotM(-3600, 0, -2200);
-    } else if (jno == 17) {
-        s16 arm_z = self->is_guarding ? 6800 : 9400;
-        s16 arm_x = self->is_guarding ? -4800 : -2400;
-        s16 arm_y = self->is_guarding ? -5200 : -2200;
-        mDoMtx_stack_c::ZXYrotM(arm_x, arm_y, arm_z);
-    } else if (jno == 19) {
-        mDoMtx_stack_c::ZXYrotM(-4400, 0, 2600);
-    } else if (self->is_moving && jno >= 23 && jno <= 28) {
-        s16 swing = (s16)(std::sin(self->walk_cycle) * 4200.0f);
-        s16 dir = (jno % 2 == 0) ? swing : -swing;
-        mDoMtx_stack_c::ZXYrotM(dir / 2, 0, 0);
+    s16 l_arm_z = -10200;
+    s16 l_arm_x = -2600 + (s16)(breath * 550.0f);
+    s16 l_arm_y = 2200;
+    if (self->is_slashing_now) {
+        float slash_t = (float)(CLONE_ATTACK_COOLDOWN - self->attack_timer) / 22.0f;
+        l_arm_x = (s16)(-13500.0f + slash_t * 25000.0f);
+        l_arm_z = -4800;
+        l_arm_y = (s16)(5200.0f - slash_t * 10400.0f);
+    }
+    rotate_joint_and_children(mdl, 11, 15, l_arm_x, l_arm_y, l_arm_z);
+    rotate_joint_and_children(mdl, 13, 15, -3800, 0, -2400);
+
+    s16 r_arm_z = self->is_guarding ? 7200 : 9800;
+    s16 r_arm_x = self->is_guarding ? -5200 : -2600;
+    s16 r_arm_y = self->is_guarding ? -5600 : -2200;
+    rotate_joint_and_children(mdl, 17, 21, r_arm_x, r_arm_y, r_arm_z);
+    rotate_joint_and_children(mdl, 19, 21, -4600, 0, 2600);
+
+    if (self->is_moving) {
+        s16 swing = (s16)(std::sin(self->walk_cycle) * 5800.0f);
+        rotate_joint_and_children(mdl, 23, 25,  swing, 0, 0);
+        rotate_joint_and_children(mdl, 26, 28, -swing, 0, 0);
     }
 
-    cMtx_copy(mDoMtx_stack_c::get(), cur_mtx);
-    return 1;
+    mdl->calcSkinDeform();
 }
 
 static J3DModelData* find_bmd_in_arc(const char* arc_name, const char* name_a, const char* name_b, const char* name_c) {
@@ -260,12 +276,6 @@ static int clone_create_heap(fopAc_ac_c* actor_ptr) {
 
     if (!body_md) return 0;
 
-    u16 jnum = body_md->getJointNum();
-    for (u16 j = 0; j < jnum; ++j) {
-        J3DJoint* jnt = body_md->getJointNodePointer(j);
-                if (jnt) jnt->setCallBack(clone_joint_callback);
-    }
-
     self->body_model = mDoExt_J3DModel__create(body_md, 0x80000, 0x11000084);
     if (!self->body_model) return 0;
 
@@ -282,12 +292,14 @@ static int clone_create_heap(fopAc_ac_c* actor_ptr) {
     if (!sw_md) sw_md = find_bmd_in_arc("Alink", "bmdv/al_sw.bmd", "al_swm.bmd", "al_sw.bmd");
     if (sw_md) self->sword_model = mDoExt_J3DModel__create(sw_md, 0x80000, 0x11000084);
 
-    J3DModelData* shd_md = find_bmd_in_arc("Alink", "bmdr/al_shd.bmd", "bmdv/al_shd.bmd", "bmdr/al_shb.bmd");
-    if (!shd_md) shd_md = find_bmd_in_arc("Alink", "bmdv/al_shb.bmd", "al_shd.bmd", "al_shb.bmd");
+    J3DModelData* shd_md = find_bmd_in_arc("Alink", "bmdr/al_shl.bmd", "bmdv/al_shl.bmd", "bmdr/al_shb.bmd");
+    if (!shd_md) shd_md = find_bmd_in_arc("Alink", "bmdv/al_shb.bmd", "bmdr/al_shd.bmd", "bmdv/al_shd.bmd");
+    if (!shd_md) shd_md = find_bmd_in_arc("Alink", "al_shl.bmd", "al_shb.bmd", "al_shd.bmd");
     if (shd_md) self->shield_model = mDoExt_J3DModel__create(shd_md, 0x80000, 0x11000084);
 
     return 1;
 }
+
 static int clone_actor_create(void* ptr) {
     DarkCloneActor* self = (DarkCloneActor*)ptr;
     fopAcM_ct(self, DarkCloneActor);
@@ -435,6 +447,7 @@ static void process_clone_incoming_hits(DarkCloneActor* self, daAlink_c* local_l
     dComIfGp_setHitMark(1, self, &hit_pos, &self->shape_angle, nullptr, 0);
     if (local_link) local_link->seStartSystem(Z2SE_HIT_SWORD);
 }
+
 static int clone_actor_execute(void* ptr) {
     DarkCloneActor* self = (DarkCloneActor*)ptr;
     daAlink_c* link = daAlink_getAlinkActorClass();
@@ -635,10 +648,8 @@ static int clone_actor_execute(void* ptr) {
         mDoMtx_stack_c::transM(0.0f, -45.0f, 0.0f);
         mDoMtx_stack_c::scaleM(CLONE_SCALE, CLONE_SCALE, CLONE_SCALE);
         self->body_model->setBaseTRMtx(mDoMtx_stack_c::get());
-
-        g_current_calc_clone = self;
         self->body_model->calc();
-        g_current_calc_clone = nullptr;
+        deform_clone_skeleton_pose(self);
     }
 
     cXyz body_center{self->current.pos.x, self->current.pos.y + 70.0f, self->current.pos.z};
@@ -652,69 +663,77 @@ static int clone_actor_execute(void* ptr) {
             self->current.pos.z + cM_scos(self->shape_angle.y) * 95.0f
         };
         self->at_sph.SetAtAtp(exact_player_damage);
-self->at_sph.SetAtType(self->current_move == MOVE_SHIELD_BASH ? AT_TYPE_SHIELD_ATTACK : AT_TYPE_NORMAL_SWORD);
-self->at_sph.SetC(sword_hit_pos);
-self->at_sph.OnAtSetBit();
-dComIfG_Ccsp()->Set(&self->at_sph);
-} else {
-self->at_sph.OffAtSetBit();
+        self->at_sph.SetAtType(self->current_move == MOVE_SHIELD_BASH ? AT_TYPE_SHIELD_ATTACK : AT_TYPE_NORMAL_SWORD);
+        self->at_sph.SetC(sword_hit_pos);
+        self->at_sph.OnAtSetBit();
+        dComIfG_Ccsp()->Set(&self->at_sph);
+    } else {
+        self->at_sph.OffAtSetBit();
+    }
+
+    self->home.pos = self->current.pos;
+    self->eyePos = self->current.pos;
+    self->attention_info.position = self->current.pos;
+
+    return 1;
 }
-self->home.pos = self->current.pos;
-self->eyePos = self->current.pos;
-self->attention_info.position = self->current.pos;
-return 1;
-}
+
 static int clone_actor_draw(void* ptr) {
-DarkCloneActor* self = (DarkCloneActor*)ptr;
-if (!self->body_model || !self->body_model->getModelData()) return 1;
-g_env_light.settingTevStruct(0, &self->current.pos, &self->tevStr);
-g_env_light.setLightTevColorType_MAJI(self->body_model, &self->tevStr);
-mDoExt_modelEntryDL(self->body_model);
-u16 body_jnum = self->body_model->getModelData()->getJointNum();
-u16 head_idx = (JOINT_HEAD < body_jnum) ? JOINT_HEAD : 0;
-u16 lh_idx = (JOINT_L_HAND < body_jnum) ? JOINT_L_HAND : 0;
-u16 ra_idx = (JOINT_R_ARM < body_jnum) ? JOINT_R_ARM : 0;
-MtxP head_mtx = self->body_model->getAnmMtx(head_idx);
-if (self->head_model && head_mtx) {
-self->head_model->setBaseTRMtx(head_mtx);
-self->head_model->calc();
-g_env_light.setLightTevColorType_MAJI(self->head_model, &self->tevStr);
-mDoExt_modelEntryDL(self->head_model);
-}
-if (self->face_model && head_mtx) {
-self->face_model->setBaseTRMtx(head_mtx);
-self->face_model->calc();
-g_env_light.setLightTevColorType_MAJI(self->face_model, &self->tevStr);
-mDoExt_modelEntryDL(self->face_model);
-}
-if (self->hands_model && self->hands_model->getModelData()) {
-u16 hj = self->hands_model->getModelData()->getJointNum();
-u16 cj = (hj < body_jnum) ? hj : body_jnum;
-self->hands_model->setBaseTRMtx(self->body_model->getBaseTRMtx());
-for (u16 j = 0; j < cj; ++j) {
-if (self->body_model->getAnmMtx(j) && self->hands_model->getAnmMtx(j)) {
-cMtx_copy(self->body_model->getAnmMtx(j), self->hands_model->getAnmMtx(j));
-}
-}
-g_env_light.setLightTevColorType_MAJI(self->hands_model, &self->tevStr);
-mDoExt_modelEntryDL(self->hands_model);
-}
-dKy_tevstr_c w_tev = self->tevStr;
-w_tev.AmbCol.r = 14; w_tev.AmbCol.g = 14; w_tev.AmbCol.b = 22;
-w_tev.TevColor.r = -80; w_tev.TevColor.g = -80; w_tev.TevColor.b = -65;
-if (self->sword_model && self->body_model->getAnmMtx(lh_idx)) {
-self->sword_model->setBaseTRMtx(self->body_model->getAnmMtx(lh_idx));
-self->sword_model->calc();
-force_show_all_shapes(self->sword_model);
+    DarkCloneActor* self = (DarkCloneActor*)ptr;
+    if (!self->body_model || !self->body_model->getModelData()) return 1;
+
+    g_env_light.settingTevStruct(0, &self->current.pos, &self->tevStr);
+    g_env_light.setLightTevColorType_MAJI(self->body_model, &self->tevStr);
+    mDoExt_modelEntryDL(self->body_model);
+
+    u16 body_jnum = self->body_model->getModelData()->getJointNum();
+    u16 head_idx = (JOINT_HEAD < body_jnum) ? JOINT_HEAD : 0;
+    u16 lh_idx = (JOINT_L_HAND < body_jnum) ? JOINT_L_HAND : 0;
+    u16 ra_idx = (JOINT_R_ARM < body_jnum) ? JOINT_R_ARM : 0;
+    MtxP head_mtx = self->body_model->getAnmMtx(head_idx);
+
+    if (self->head_model && head_mtx) {
+        self->head_model->setBaseTRMtx(head_mtx);
+        self->head_model->calc();
+        g_env_light.setLightTevColorType_MAJI(self->head_model, &self->tevStr);
+        mDoExt_modelEntryDL(self->head_model);
+    }
+    if (self->face_model && head_mtx) {
+        self->face_model->setBaseTRMtx(head_mtx);
+        self->face_model->calc();
+        g_env_light.setLightTevColorType_MAJI(self->face_model, &self->tevStr);
+        mDoExt_modelEntryDL(self->face_model);
+    }
+    if (self->hands_model && self->hands_model->getModelData()) {
+        u16 hj = self->hands_model->getModelData()->getJointNum();
+        u16 cj = (hj < body_jnum) ? hj : body_jnum;
+        self->hands_model->setBaseTRMtx(self->body_model->getBaseTRMtx());
+        for (u16 j = 0; j < cj; ++j) {
+            if (self->body_model->getAnmMtx(j) && self->hands_model->getAnmMtx(j)) {
+                cMtx_copy(self->body_model->getAnmMtx(j), self->hands_model->getAnmMtx(j));
+            }
+        }
+        g_env_light.setLightTevColorType_MAJI(self->hands_model, &self->tevStr);
+        mDoExt_modelEntryDL(self->hands_model);
+    }
+
+    dKy_tevstr_c w_tev = self->tevStr;
+    w_tev.AmbCol.r = 14; w_tev.AmbCol.g = 14; w_tev.AmbCol.b = 22;
+    w_tev.TevColor.r = -80; w_tev.TevColor.g = -80; w_tev.TevColor.b = -65;
+
+    if (self->sword_model && self->body_model->getAnmMtx(lh_idx)) {
+        self->sword_model->setBaseTRMtx(self->body_model->getAnmMtx(lh_idx));
+        self->sword_model->calc();
+        force_show_all_shapes(self->sword_model);
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
-mDoExt_modelUpdateDL(self->sword_model);
+mDoExt_modelEntryDL(self->sword_model);
 }
 if (self->shield_model && self->body_model->getAnmMtx(ra_idx)) {
 self->shield_model->setBaseTRMtx(self->body_model->getAnmMtx(ra_idx));
 self->shield_model->calc();
 force_show_all_shapes(self->shield_model);
 g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
-mDoExt_modelUpdateDL(self->shield_model);
+mDoExt_modelEntryDL(self->shield_model);
 }
 return 1;
 }
