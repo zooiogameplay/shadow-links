@@ -6,8 +6,6 @@
 #include "JSystem/J3DGraphBase/J3DDrawBuffer.h"
 #include "JSystem/J3DGraphBase/J3DPacket.h"
 #include "JSystem/J3DGraphBase/J3DSys.h"
-#include "JSystem/JKernel/JKRArchive.h"
-#include "JSystem/JKernel/JKRHeap.h"
 #include "d/actor/d_a_alink.h"
 #include "d/d_bg_s.h"
 #include "d/d_bg_s_gnd_chk.h"
@@ -66,8 +64,10 @@ struct TargetList {
 
 struct DarkCloneActor : public fopAc_ac_c {
     J3DModel* body_model;
-    J3DModel* sub_models[4];
-    int sub_model_count;
+    J3DModel* head_model;
+    J3DModel* hands_model;
+    J3DModel* sword_model;
+    J3DModel* shield_model;
     dCcD_Stts cc_stts;
     dCcD_Sph at_sph;
     dCcD_Sph tg_sph;
@@ -102,12 +102,6 @@ static bool g_summon_btn_was_pressed = false;
 
 static CloneBatchDrawPacket g_batch_packet;
 static int g_batch_drawn_tick = -1;
-
-static J3DModelData* g_loaded_model_datas[8] = {nullptr};
-static int g_loaded_model_count = 0;
-static int g_loaded_body_idx = -1;
-static bool g_arc_set_called = false;
-static bool g_arc_parsed = false;
 
 static const dCcD_SrcSph s_at_sph_src = {
     {
@@ -176,62 +170,6 @@ static float resolve_ground_height(const cXyz& pos, float fallback_y) {
     }
     return fallback_y;
 }
-static void poll_darklnk_archive_loading() {
-    if (g_arc_parsed) return;
-
-    JKRHeap* sys_heap = JKRGetSystemHeap();
-    if (!sys_heap) sys_heap = JKRGetCurrentHeap();
-    if (!sys_heap) return;
-
-    if (!g_arc_set_called) {
-        if (dComIfG_getObjectResInfo("DarkLnk") != nullptr) {
-            g_arc_set_called = true;
-        } else if (dComIfG_setObjectRes("DarkLnk", 0, sys_heap) != 0) {
-            g_arc_set_called = true;
-        } else {
-            return;
-        }
-    }
-
-    int sync_st = dComIfG_syncObjectRes("DarkLnk");
-    if (sync_st < 0) {
-        g_arc_parsed = true;
-        return;
-    }
-    if (sync_st > 0) {
-        return;
-    }
-
-    g_arc_parsed = true;
-    dRes_info_c* res_info = dComIfG_getObjectResInfo("DarkLnk");
-    if (!res_info || !res_info->getArchive()) {
-        return;
-    }
-
-    JKRArchive* arc = res_info->getArchive();
-    u16 max_joints = 0;
-    for (u16 idx = 0; idx < 16 && g_loaded_model_count < 8; ++idx) {
-        void* raw_ptr = arc->getIdxResource(idx);
-        if (!raw_ptr) continue;
-
-        const u8* hdr = (const u8*)raw_ptr;
-        if (hdr[0] != 'J' || hdr[1] != '3' || hdr[2] != 'D' || hdr[3] != '2') continue;
-
-        void* res_ptr = dComIfG_getObjectRes("DarkLnk", idx);
-        if (!res_ptr) continue;
-
-        J3DModelData* md = (J3DModelData*)res_ptr;
-        u16 jnum = md->getJointNum();
-        if (jnum == 0 || jnum > 256) continue;
-
-        if (jnum > max_joints) {
-            max_joints = jnum;
-            g_loaded_body_idx = g_loaded_model_count;
-        }
-        g_loaded_model_datas[g_loaded_model_count++] = md;
-    }
-}
-
 static void gx_draw_tapered_part(
     MtxP parent_mtx,
     float ox, float oy, float oz,
@@ -281,6 +219,32 @@ static void gx_draw_tapered_part(
 }
 
 static void draw_clone_weapons_and_fallback(DarkCloneActor* self) {
+    if (self->body_model && self->body_model->getModelData()) {
+        u16 jnum = self->body_model->getModelData()->getJointNum();
+        u16 lh = (JOINT_L_HAND < jnum) ? JOINT_L_HAND : 0;
+        u16 ra = (JOINT_R_ARM < jnum) ? JOINT_R_ARM : 0;
+
+        if (!self->sword_model) {
+            MtxP l_hand = self->body_model->getAnmMtx(lh);
+            if (l_hand) {
+                gx_draw_tapered_part(l_hand, 0.0f, 0.0f, -6.0f, 0, 0, 0, 1.7f, 6.5f, 1.7f, 6.5f, 1.7f, 24, 20, 42);
+                gx_draw_tapered_part(l_hand, 0.0f, 0.0f,  2.0f, 0, 0, 0, 10.2f, 2.1f, 10.2f, 2.1f, 2.3f, 48, 44, 76);
+                gx_draw_tapered_part(l_hand, 0.0f, 0.0f, 33.0f, 0, 0, 0, 2.5f, 29.0f, 2.5f, 29.0f, 1.3f, 135, 45, 210);
+                gx_draw_tapered_part(l_hand, 0.0f, 0.0f, 67.0f, 0, 0, 0, 0.2f, 5.5f, 2.5f, 5.5f, 1.1f, 175, 70, 245);
+            }
+        }
+
+        if (!self->shield_model) {
+            MtxP r_arm = self->body_model->getAnmMtx(ra);
+            if (r_arm) {
+                gx_draw_tapered_part(r_arm, -4.0f, 4.0f, 2.0f, 0, 6200, 0, 13.5f, 1.8f, 15.2f, 1.8f, 12.0f, 22, 28, 48);
+                gx_draw_tapered_part(r_arm, -4.0f, -14.0f, 2.0f, 0, 6200, 0, 15.2f, 1.8f, 3.5f, 1.8f, 11.0f, 22, 28, 48);
+                gx_draw_tapered_part(r_arm, -4.0f, -3.0f, 4.0f, 0, 6200, 0, 4.6f, 0.6f, 4.6f, 0.6f, 5.6f, 120, 35, 55);
+            }
+        }
+        return;
+    }
+
     bool is_hurt = (self->hurt_cooldown > 18);
     u8 tr = is_hurt ? 160 : 18;
     u8 tg = 16;
@@ -288,28 +252,6 @@ static void draw_clone_weapons_and_fallback(DarkCloneActor* self) {
     u8 sr = is_hurt ? 175 : 26;
     u8 sg = 24;
     u8 sb = is_hurt ? 30 : 34;
-
-    if (self->body_model && self->body_model->getModelData()) {
-        u16 jnum = self->body_model->getModelData()->getJointNum();
-        u16 lh = (JOINT_L_HAND < jnum) ? JOINT_L_HAND : 0;
-        u16 ra = (JOINT_R_ARM < jnum) ? JOINT_R_ARM : 0;
-
-        MtxP l_hand = self->body_model->getAnmMtx(lh);
-        if (l_hand) {
-            gx_draw_tapered_part(l_hand, 0.0f, 0.0f, -6.0f, 0, 0, 0, 1.7f, 6.5f, 1.7f, 6.5f, 1.7f, 24, 20, 42);
-            gx_draw_tapered_part(l_hand, 0.0f, 0.0f,  2.0f, 0, 0, 0, 10.2f, 2.1f, 10.2f, 2.1f, 2.3f, 48, 44, 76);
-            gx_draw_tapered_part(l_hand, 0.0f, 0.0f, 33.0f, 0, 0, 0, 2.5f, 29.0f, 2.5f, 29.0f, 1.3f, 135, 45, 210);
-            gx_draw_tapered_part(l_hand, 0.0f, 0.0f, 67.0f, 0, 0, 0, 0.2f, 5.5f, 2.5f, 5.5f, 1.1f, 175, 70, 245);
-        }
-
-        MtxP r_arm = self->body_model->getAnmMtx(ra);
-        if (r_arm) {
-            gx_draw_tapered_part(r_arm, -4.0f, 4.0f, 2.0f, 0, 6200, 0, 13.5f, 1.8f, 15.2f, 1.8f, 12.0f, 22, 28, 48);
-            gx_draw_tapered_part(r_arm, -4.0f, -14.0f, 2.0f, 0, 6200, 0, 15.2f, 1.8f, 3.5f, 1.8f, 11.0f, 22, 28, 48);
-            gx_draw_tapered_part(r_arm, -4.0f, -3.0f, 4.0f, 0, 6200, 0, 4.6f, 0.6f, 4.6f, 0.6f, 5.6f, 120, 35, 55);
-        }
-        return;
-    }
 
     cXyz draw_pos{
         self->current.pos.x + self->render_lunge * cM_ssin(self->shape_angle.y),
@@ -375,21 +317,33 @@ void CloneBatchDrawPacket::draw() {
 static int clone_create_heap(fopAc_ac_c* actor_ptr) {
     DarkCloneActor* self = (DarkCloneActor*)actor_ptr;
     self->body_model = nullptr;
-    self->sub_model_count = 0;
-    for (int i = 0; i < 4; ++i) self->sub_models[i] = nullptr;
+    self->head_model = nullptr;
+    self->hands_model = nullptr;
+    self->sword_model = nullptr;
+    self->shield_model = nullptr;
 
-    if (g_loaded_model_count == 0 || g_loaded_body_idx < 0) return 0;
+    daAlink_c* link = daAlink_getAlinkActorClass();
+    if (!link || !link->mpLinkModel || !link->mpLinkModel->getModelData()) {
+        return 0;
+    }
 
-    self->body_model = mDoExt_J3DModel__create(g_loaded_model_datas[g_loaded_body_idx], 0x80000, 0x11000284);
+    // Clona a malha 3D oficial do Link ja compilada e residente na memoria (Zero crash no Aurora!)
+    self->body_model = mDoExt_J3DModel__create(link->mpLinkModel->getModelData(), 0x80000, 0x11000284);
     if (!self->body_model) return 0;
 
-    for (int i = 0; i < g_loaded_model_count && self->sub_model_count < 4; ++i) {
-        if (i == g_loaded_body_idx) continue;
-        J3DModel* sub = mDoExt_J3DModel__create(g_loaded_model_datas[i], 0x80000, 0x11000284);
-        if (sub) {
-            self->sub_models[self->sub_model_count++] = sub;
-        }
+    if (link->mpFaceModel && link->mpFaceModel->getModelData()) {
+        self->head_model = mDoExt_J3DModel__create(link->mpFaceModel->getModelData(), 0x80000, 0x11000284);
     }
+    if (link->mpHandsModel && link->mpHandsModel->getModelData()) {
+        self->hands_model = mDoExt_J3DModel__create(link->mpHandsModel->getModelData(), 0x80000, 0x11000284);
+    }
+    if (link->mpSwModel && link->mpSwModel->getModelData()) {
+        self->sword_model = mDoExt_J3DModel__create(link->mpSwModel->getModelData(), 0x80000, 0x11000284);
+    }
+    if (link->mpShdModel && link->mpShdModel->getModelData()) {
+        self->shield_model = mDoExt_J3DModel__create(link->mpShdModel->getModelData(), 0x80000, 0x11000284);
+    }
+
     return 1;
 }
 
@@ -397,7 +351,6 @@ static int clone_actor_create(void* ptr) {
     DarkCloneActor* self = (DarkCloneActor*)ptr;
     fopAcM_ct(self, DarkCloneActor);
 
-    poll_darklnk_archive_loading();
     fopAcM_entrySolidHeap(self, clone_create_heap, 0x200000);
 
     self->slot_index = (int)(fopAcM_GetParam(self) & 0xFF);
@@ -624,15 +577,15 @@ static int clone_actor_execute(void* ptr) {
                 self->current.pos.x += (dx / dist) * (CLONE_RUN_SPEED * 0.45f);
                 self->current.pos.z += (dz / dist) * (CLONE_RUN_SPEED * 0.45f);
             }
-            if (self->attack_timer > 0 && !self->is_guarding && (std::rand() % 100) < 20) {
-                self->is_guarding = true;
-                self->guard_timer = CLONE_GUARD_DURATION;
-            }
-            if (self->attack_timer == CLONE_ATTACK_COOLDOWN - 12 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
-                fopEn_enemy_c* enemy = (fopEn_enemy_c*)target;
-                if (!enemy->checkDeadFlg()) {
-                    cXyz hit_pos(target->current.pos.x, target->current.pos.y + 65.0f, target->current.pos.z);
-                    if (self->current_move == MOVE_SHIELD_BASH) {
+if (self->attack_timer > 0 && !self->is_guarding && (std::rand() % 100) < 20) {
+self->is_guarding = true;
+self->guard_timer = CLONE_GUARD_DURATION;
+}
+if (self->attack_timer == CLONE_ATTACK_COOLDOWN - 12 && fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
+fopEn_enemy_c* enemy = (fopEn_enemy_c*)target;
+if (!enemy->checkDeadFlg()) {
+cXyz hit_pos(target->current.pos.x, target->current.pos.y + 65.0f, target->current.pos.z);
+if (self->current_move == MOVE_SHIELD_BASH) {
 enemy->onDownFlg();
 enemy->speedF = -24.0f;
 enemy->speed.y = 14.0f;
@@ -709,7 +662,7 @@ self->render_yaw = render_yaw;
 self->render_pitch_x = pitch_x;
 self->render_jump_y = jump_y;
 self->render_lunge = lunge;
-if (self->body_model) {
+if (self->body_model && link->mpLinkModel) {
 cXyz draw_pos{
 self->current.pos.x + lunge * cM_ssin(self->shape_angle.y),
 self->current.pos.y + jump_y,
@@ -721,6 +674,20 @@ mDoMtx_stack_c::transM(0.0f, -45.0f, 0.0f);
 mDoMtx_stack_c::scaleM(CLONE_SCALE, CLONE_SCALE, CLONE_SCALE);
 self->body_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->body_model->calc();
+// Sincroniza pose/juntas do esqueleto com a pose atual do Link para animacao viva sem interferir no jogador
+u16 jnum = self->body_model->getModelData()->getJointNum();
+u16 link_jnum = link->mpLinkModel->getModelData()->getJointNum();
+u16 copy_j = (jnum < link_jnum) ? jnum : link_jnum;
+Mtx inv_link_root, delta_root;
+cMtx_inverse(link->mpLinkModel->getBaseTRMtx(), inv_link_root);
+cMtx_concat(self->body_model->getBaseTRMtx(), inv_link_root, delta_root);
+for (u16 j = 0; j < copy_j; ++j) {
+MtxP src_m = link->mpLinkModel->getAnmMtx(j);
+MtxP dst_m = self->body_model->getAnmMtx(j);
+if (src_m && dst_m) {
+cMtx_concat(delta_root, src_m, dst_m);
+}
+}
 }
 cXyz body_center{self->current.pos.x, self->current.pos.y + 70.0f, self->current.pos.z};
 self->tg_sph.SetC(body_center);
@@ -748,38 +715,50 @@ static int clone_actor_draw(void* ptr) {
 DarkCloneActor* self = (DarkCloneActor*)ptr;
 if (self->body_model && self->body_model->getModelData()) {
 g_env_light.settingTevStruct(0, &self->current.pos, &self->tevStr);
-self->tevStr.AmbCol.r = 10;
-self->tevStr.AmbCol.g = 10;
-self->tevStr.AmbCol.b = 16;
-self->tevStr.TevColor.r = -92;
-self->tevStr.TevColor.g = -92;
-self->tevStr.TevColor.b = -80;
+self->tevStr.AmbCol.r = 8;
+self->tevStr.AmbCol.g = 8;
+self->tevStr.AmbCol.b = 14;
+self->tevStr.TevColor.r = -105;
+self->tevStr.TevColor.g = -105;
+self->tevStr.TevColor.b = -90;
 g_env_light.setLightTevColorType_MAJI(self->body_model, &self->tevStr);
 mDoExt_modelEntryDL(self->body_model);
 u16 body_jnum = self->body_model->getModelData()->getJointNum();
 u16 head_idx = (JOINT_HEAD < body_jnum) ? JOINT_HEAD : 0;
+u16 lh_idx = (JOINT_L_HAND < body_jnum) ? JOINT_L_HAND : 0;
+u16 ra_idx = (JOINT_R_ARM < body_jnum) ? JOINT_R_ARM : 0;
 MtxP head_mtx = self->body_model->getAnmMtx(head_idx);
-for (int i = 0; i < self->sub_model_count; ++i) {
-J3DModel* sub = self->sub_models[i];
-if (!sub || !sub->getModelData()) continue;
-u16 sub_jnum = sub->getModelData()->getJointNum();
-if (sub_jnum == body_jnum) {
-sub->setBaseTRMtx(self->body_model->getBaseTRMtx());
-for (u16 j = 0; j < sub_jnum; ++j) {
-if (self->body_model->getAnmMtx(j) && sub->getAnmMtx(j)) {
-cMtx_copy(self->body_model->getAnmMtx(j), sub->getAnmMtx(j));
+if (self->head_model && head_mtx) {
+self->head_model->setBaseTRMtx(head_mtx);
+self->head_model->calc();
+g_env_light.setLightTevColorType_MAJI(self->head_model, &self->tevStr);
+mDoExt_modelEntryDL(self->head_model);
+}
+if (self->hands_model && self->hands_model->getModelData()) {
+u16 hj = self->hands_model->getModelData()->getJointNum();
+u16 cj = (hj < body_jnum) ? hj : body_jnum;
+self->hands_model->setBaseTRMtx(self->body_model->getBaseTRMtx());
+for (u16 j = 0; j < cj; ++j) {
+if (self->body_model->getAnmMtx(j) && self->hands_model->getAnmMtx(j)) {
+cMtx_copy(self->body_model->getAnmMtx(j), self->hands_model->getAnmMtx(j));
 }
 }
-} else if (head_mtx) {
-sub->setBaseTRMtx(head_mtx);
-for (u16 j = 0; j < sub_jnum; ++j) {
-if (sub->getAnmMtx(j)) {
-cMtx_copy(head_mtx, sub->getAnmMtx(j));
+g_env_light.setLightTevColorType_MAJI(self->hands_model, &self->tevStr);
+mDoExt_modelEntryDL(self->hands_model);
 }
+MtxP lh_mtx = self->body_model->getAnmMtx(lh_idx);
+if (self->sword_model && lh_mtx) {
+self->sword_model->setBaseTRMtx(lh_mtx);
+self->sword_model->calc();
+g_env_light.setLightTevColorType_MAJI(self->sword_model, &self->tevStr);
+mDoExt_modelEntryDL(self->sword_model);
 }
-}
-g_env_light.setLightTevColorType_MAJI(sub, &self->tevStr);
-mDoExt_modelEntryDL(sub);
+MtxP ra_mtx = self->body_model->getAnmMtx(ra_idx);
+if (self->shield_model && ra_mtx) {
+self->shield_model->setBaseTRMtx(ra_mtx);
+self->shield_model->calc();
+g_env_light.setLightTevColorType_MAJI(self->shield_model, &self->tevStr);
+mDoExt_modelEntryDL(self->shield_model);
 }
 }
 if (g_batch_drawn_tick != self->anim_tick) {
@@ -863,7 +842,6 @@ if (link != g_last_link_instance) {
 clear_all_active_clones();
 g_last_link_instance = link;
 }
-poll_darklnk_archive_loading();
 bool pressed_now = is_summon_button_pressed();
 if (pressed_now && !g_summon_btn_was_pressed) {
 spawn_real_clone_actor(link);
@@ -873,11 +851,6 @@ return MOD_OK;
 }
 MOD_EXPORT ModResult mod_shutdown(ModError*) {
 clear_all_active_clones();
-if (g_arc_set_called) {
-dComIfG_deleteObjectResMain("DarkLnk");
-g_arc_set_called = false;
-g_arc_parsed = false;
-}
 if (svc_actor && g_clone_actor_handle != 0) {
 svc_actor->unregister_actor(mod_ctx, g_clone_actor_handle);
 g_clone_actor_handle = 0;
