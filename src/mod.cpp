@@ -37,6 +37,7 @@ static constexpr int MAX_TARGETS = 64;
 static constexpr int CLONE_HEARTS = 16;
 static constexpr int CLONE_MAX_HP = CLONE_HEARTS * 4;
 static constexpr float CLONE_SCALE = 1.0f;
+static constexpr float CLONE_WALK_SPEED = 7.5f;
 static constexpr float CLONE_RUN_SPEED = 18.0f;
 static constexpr float CLONE_ROLL_SPEED = 26.0f;
 static constexpr float CLONE_ROLL_DIST = 320.0f;
@@ -60,6 +61,8 @@ enum CloneMoveType {
 enum CloneAnimState {
     ANIM_IDLE_UNARMED = 0,
     ANIM_IDLE_ARMED,
+    ANIM_WALK_UNARMED,
+    ANIM_WALK_ARMED,
     ANIM_RUN_UNARMED,
     ANIM_RUN_ARMED,
     ANIM_ROLL,
@@ -135,6 +138,7 @@ struct DarkCloneActor : public fopAc_ac_c {
     bool weapons_drawn;
     bool is_guarding;
     bool is_moving;
+    bool is_walking;
     bool hit_from_back;
     bool playing_attack_anim;
     bool playing_equip_anim;
@@ -245,7 +249,10 @@ static void resolve_clone_skeleton_joints(DarkCloneActor* self) {
     int idx_head = find_joint_index_by_name(md, "head");
     if (idx_head >= 0 && idx_head < jnum) self->jnt_head = (u16)idx_head;
 
-    int idx_pod = find_joint_index_by_name(md, "pod");
+    int idx_pod = find_joint_index_by_name(md, "saya");
+    if (idx_pod < 0) idx_pod = find_joint_index_by_name(md, "Saya");
+    if (idx_pod < 0) idx_pod = find_joint_index_by_name(md, "pod");
+    if (idx_pod < 0) idx_pod = find_joint_index_by_name(md, "Pod");
     if (idx_pod >= 0 && idx_pod < jnum) {
         self->jnt_pod = (u16)idx_pod;
         self->has_dedicated_pod = true;
@@ -306,15 +313,17 @@ static void init_clone_bck_animations(DarkCloneActor* self) {
     for (int i = 0; i < ANIM_COUNT; ++i) self->cached_bcks[i] = nullptr;
 
     self->cached_bcks[ANIM_IDLE_ARMED]      = get_rarc_bck_direct("waits.bck", "waitst.bck");
-    self->cached_bcks[ANIM_IDLE_UNARMED]    = get_rarc_bck_direct("wait.bck", "waitb.bck", "waitf.bck");
+    self->cached_bcks[ANIM_IDLE_UNARMED]    = get_rarc_bck_direct("waitb.bck", "waitf.bck", "waitd.bck");
+    self->cached_bcks[ANIM_WALK_UNARMED]    = get_rarc_bck_direct("dasha.bck", "walks.bck", "dashb.bck");
+    self->cached_bcks[ANIM_WALK_ARMED]      = get_rarc_bck_direct("walks.bck", "dashs.bck");
     self->cached_bcks[ANIM_RUN_ARMED]       = get_rarc_bck_direct("dashs.bck", "walks.bck");
-    self->cached_bcks[ANIM_RUN_UNARMED]     = get_rarc_bck_direct("run.bck", "runa.bck", "dasha.bck");
-    self->cached_bcks[ANIM_ROLL]            = get_rarc_bck_direct("rollf.bck", "rollfgood.bck");
-    self->cached_bcks[ANIM_GUARD]           = get_rarc_bck_direct("at.bck", "atb.bck");
-    self->cached_bcks[ANIM_GUARD_HIT]       = get_rarc_bck_direct("atdefs.bck", "atdefl.bck", "atdefr.bck");
-    self->cached_bcks[ANIM_SLASH_1]         = get_rarc_bck_direct("cuta.bck", "cutfl.bck");
-    self->cached_bcks[ANIM_SLASH_2]         = get_rarc_bck_direct("cutfr.bck", "cutdl.bck");
-    self->cached_bcks[ANIM_ENDING_BLOW]     = get_rarc_bck_direct("cutjst.bck", "cutjed.bck");
+    self->cached_bcks[ANIM_RUN_UNARMED]     = get_rarc_bck_direct("dashb.bck", "dasha.bck", "walks.bck");
+self->cached_bcks[ANIM_ROLL]            = get_rarc_bck_direct("rollf.bck", "rollfgood.bck");
+self->cached_bcks[ANIM_GUARD]           = get_rarc_bck_direct("at.bck", "atb.bck");
+self->cached_bcks[ANIM_GUARD_HIT]       = get_rarc_bck_direct("atdefs.bck", "atdefl.bck", "atdefr.bck");
+self->cached_bcks[ANIM_SLASH_1]         = get_rarc_bck_direct("cuta.bck", "cutfl.bck");
+self->cached_bcks[ANIM_SLASH_2]         = get_rarc_bck_direct("cutfr.bck", "cutdl.bck");
+self->cached_bcks[ANIM_ENDING_BLOW]     = get_rarc_bck_direct("cutjst.bck", "cutjed.bck");
 self->cached_bcks[ANIM_SHIELD_BASH]     = get_rarc_bck_direct("atgpush.bck", "atgpushre.bck");
 self->cached_bcks[ANIM_BACK_SLICE]      = get_rarc_bck_direct("cutr.bck", "cutl.bck");
 self->cached_bcks[ANIM_HELM_SPLITTER]   = get_rarc_bck_direct("cuthtp.bck", "cuthtb.bck");
@@ -327,8 +336,8 @@ self->cached_bcks[ANIM_KNOCKDOWN_FRONT] = get_rarc_bck_direct("damff.bck", "damf
 self->cached_bcks[ANIM_KNOCKDOWN_BACK]  = get_rarc_bck_direct("damfb.bck", "damb.bck");
 self->cached_bcks[ANIM_GETUP_FRONT]     = get_rarc_bck_direct("damffup.bck", "damfbup.bck");
 self->cached_bcks[ANIM_GETUP_BACK]      = get_rarc_bck_direct("damfbup.bck", "damffup.bck");
-self->cached_bcks[ANIM_DRAW_WEAPON]     = get_rarc_bck_direct("take.bck", "takes.bck", "takea.bck");
-self->cached_bcks[ANIM_SHEATHE_WEAPON]  = get_rarc_bck_direct("put.bck", "puts.bck", "puta.bck");
+self->cached_bcks[ANIM_DRAW_WEAPON]     = get_rarc_bck_direct("takel.bck", "take.bck", "taker.bck");
+self->cached_bcks[ANIM_SHEATHE_WEAPON]  = get_rarc_bck_direct("takel.bck", "take.bck", "taker.bck");
 J3DAnmTransform* fallback = nullptr;
 for (int i = 0; i < ANIM_COUNT; ++i) {
 if (self->cached_bcks[i]) {
@@ -348,15 +357,19 @@ self->bck_ready = true;
 }
 }
 }
-static void set_clone_anim_state(DarkCloneActor* self, CloneAnimState next_state, float speed, int loop_mode, bool force_restart = false) {
+static void set_clone_anim_state(DarkCloneActor* self, CloneAnimState next_state, float speed, int loop_mode, bool force_restart = false, bool play_reverse = false) {
 if (!self->bck_ready) return;
 J3DAnmTransform* target_bck = self->cached_bcks[next_state];
 if (!target_bck) return;
 if (self->current_anim != next_state || force_restart) {
 self->current_anim = next_state;
-self->bck_anm.init(target_bck, 1, loop_mode, speed, 0, -1, false);
+s16 end_frame = target_bck->getFrameMax();
+s16 start_frame = play_reverse ? (end_frame > 1 ? end_frame - 1 : 0) : 0;
+float final_speed = play_reverse ? -std::abs(speed) : speed;
+self->bck_anm.init(target_bck, 1, loop_mode, final_speed, start_frame, -1, false);
 } else {
-self->bck_anm.setPlaySpeed(speed);
+float final_speed = play_reverse ? -std::abs(speed) : speed;
+self->bck_anm.setPlaySpeed(final_speed);
 }
 }
 static int clone_create_heap(fopAc_ac_c* actor_ptr) {
@@ -440,6 +453,7 @@ self->knockback_yaw = 0;
 self->weapons_drawn = false;
 self->is_guarding = false;
 self->is_moving = false;
+self->is_walking = false;
 self->hit_from_back = false;
 self->playing_attack_anim = false;
 self->playing_equip_anim = false;
@@ -603,6 +617,7 @@ if (self->guard_timer == 0) self->is_guarding = false;
 }
 process_clone_incoming_hits(self, link);
 self->is_moving = false;
+self->is_walking = false;
 if (self->knockback_speed > 0.2f) {
 self->current.pos.x += cM_ssin(self->knockback_yaw) * self->knockback_speed;
 self->current.pos.z += cM_scos(self->knockback_yaw) * self->knockback_speed;
@@ -642,8 +657,7 @@ self->weapons_drawn = true;
 self->equip_transition_timer = 24;
 self->playing_equip_anim = true;
 link->seStartSystem(Z2SE_AL_SWORD_SWING_S);
-}
-self->sheathe_countdown = random_sheathe_frames();
+}self->sheathe_countdown = random_sheathe_frames();
 fopAc_ac_c* target = targets.items[self->slot_index % targets.count];
 float dx = target->current.pos.x - self->current.pos.x;
 float dz = target->current.pos.z - self->current.pos.z;
@@ -673,8 +687,9 @@ self->current.pos.z += (dz / dist) * current_speed;
 } else {
 if (dist > CLONE_STOP_DIST && !self->playing_attack_anim) {
 self->is_moving = true;
-self->current.pos.x += (dx / dist) * (CLONE_RUN_SPEED * 0.45f);
-self->current.pos.z += (dz / dist) * (CLONE_RUN_SPEED * 0.45f);
+self->is_walking = true;
+self->current.pos.x += (dx / dist) * CLONE_WALK_SPEED;
+self->current.pos.z += (dz / dist) * CLONE_WALK_SPEED;
 }
 if (!self->playing_attack_anim && !self->playing_equip_anim && self->attack_timer > 0 && !self->is_guarding && (std::rand() % 100) < 28) {
 self->is_guarding = true;
@@ -732,6 +747,11 @@ cLib_addCalcAngleS(&self->shape_angle.y, desired_yaw, 4, 0x1500, 0x180);
 self->current.angle.y = self->shape_angle.y;
 if (dist > follow_dist) {
 self->is_moving = true;
+if (dist < follow_dist + 95.0f) {
+self->is_walking = true;
+self->current.pos.x += (dx / dist) * CLONE_WALK_SPEED;
+self->current.pos.z += (dz / dist) * CLONE_WALK_SPEED;
+} else {
 if (dist > CLONE_ROLL_DIST && self->roll_timer == 0 && self->roll_cooldown == 0 && !self->playing_equip_anim) {
 self->roll_timer = CLONE_ROLL_DURATION;
 self->roll_cooldown = 34;
@@ -739,6 +759,7 @@ self->roll_cooldown = 34;
 float current_speed = (self->roll_timer > 0) ? CLONE_ROLL_SPEED : CLONE_RUN_SPEED;
 self->current.pos.x += (dx / dist) * current_speed;
 self->current.pos.z += (dz / dist) * current_speed;
+}
 }
 }
 }
@@ -779,7 +800,8 @@ self->roll_timer = 0;
 }
 } else if (self->playing_equip_anim) {
 bool starting_equip = (self->equip_transition_timer == 24);
-set_clone_anim_state(self, self->weapons_drawn ? ANIM_DRAW_WEAPON : ANIM_SHEATHE_WEAPON, 1.0f, J3DFrameCtrl::EMode_NONE, starting_equip);
+bool is_sheathing = !self->weapons_drawn;
+set_clone_anim_state(self, is_sheathing ? ANIM_SHEATHE_WEAPON : ANIM_DRAW_WEAPON, 1.0f, J3DFrameCtrl::EMode_NONE, starting_equip, is_sheathing);
 if (!starting_equip && (self->bck_anm.isStop() || self->equip_transition_timer == 0)) {
 self->playing_equip_anim = false;
 self->equip_transition_timer = 0;
@@ -801,7 +823,12 @@ self->playing_attack_anim = false;
 } else if (self->is_guarding) {
 set_clone_anim_state(self, ANIM_GUARD, 1.0f, J3DFrameCtrl::EMode_LOOP);
 } else if (self->is_moving) {
+if (self->is_walking) {
+float walk_spd = self->weapons_drawn ? 1.0f : 0.72f;
+set_clone_anim_state(self, self->weapons_drawn ? ANIM_WALK_ARMED : ANIM_WALK_UNARMED, walk_spd, J3DFrameCtrl::EMode_LOOP);
+} else {
 set_clone_anim_state(self, self->weapons_drawn ? ANIM_RUN_ARMED : ANIM_RUN_UNARMED, 1.05f, J3DFrameCtrl::EMode_LOOP);
+}
 } else {
 set_clone_anim_state(self, self->weapons_drawn ? ANIM_IDLE_ARMED : ANIM_IDLE_UNARMED, 1.0f, J3DFrameCtrl::EMode_LOOP);
 }
@@ -897,7 +924,7 @@ w_tev.TevColor.r = -80; w_tev.TevColor.g = -80; w_tev.TevColor.b = -65;
 if (self->sheath_model && pod_mtx) {
 mDoMtx_stack_c::copy(pod_mtx);
 if (!self->has_dedicated_pod) {
-mDoMtx_stack_c::transM(2.0f, 12.0f, -12.0f);
+mDoMtx_stack_c::transM(6.0f, 18.0f, -11.0f);
 mDoMtx_stack_c::ZXYrotM(0, -16384, -22500);
 }
 self->sheath_model->setBaseTRMtx(mDoMtx_stack_c::get());
@@ -905,7 +932,11 @@ self->sheath_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sheath_model, &w_tev);
 mDoExt_modelEntryDL(self->sheath_model);
 }
-if (self->weapons_drawn) {
+bool show_in_hand = self->weapons_drawn;
+if (self->playing_equip_anim && self->equip_transition_timer > 12) {
+show_in_hand = !self->weapons_drawn;
+}
+if (show_in_hand) {
 if (self->sword_model && wl_mtx) {
 mDoMtx_stack_c::copy(wl_mtx);
 if (!self->has_dedicated_weapon_l) {
@@ -918,8 +949,8 @@ mDoExt_modelEntryDL(self->sword_model);
 }
 if (self->shield_model && shd_mtx) {
 mDoMtx_stack_c::copy(shd_mtx);
-mDoMtx_stack_c::transM(0.0f, 0.0f, 5.0f);
-mDoMtx_stack_c::ZXYrotM(0, 16384, 0);
+mDoMtx_stack_c::transM(0.0f, 0.0f, -5.0f);
+mDoMtx_stack_c::ZXYrotM(0, -16384, 0);
 self->shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->shield_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
@@ -929,19 +960,18 @@ mDoExt_modelEntryDL(self->shield_model);
 if (self->sword_model && pod_mtx) {
 mDoMtx_stack_c::copy(pod_mtx);
 if (!self->has_dedicated_pod) {
-mDoMtx_stack_c::transM(2.0f, 12.0f, -12.0f);
+mDoMtx_stack_c::transM(6.0f, 18.0f, -11.0f);
 mDoMtx_stack_c::ZXYrotM(0, -16384, -22500);
 }
 self->sword_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->sword_model->calc();
-g_env_light.setLightTevColorType_MAJI
-(self->sword_model, &w_tev);
+g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
 mDoExt_modelEntryDL(self->sword_model);
 }
 if (self->shield_model && back_mtx) {
 mDoMtx_stack_c::copy(back_mtx);
-mDoMtx_stack_c::transM(0.0f, 12.0f, -15.0f);
-mDoMtx_stack_c::ZXYrotM(0, 16384, 0);
+mDoMtx_stack_c::transM(-2.0f, 12.0f, -14.0f);
+mDoMtx_stack_c::ZXYrotM(-16384, 0, -16384);
 self->shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->shield_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
@@ -1025,7 +1055,6 @@ g_last_link_instance = nullptr;
 }
 return MOD_OK;
 }
-fopAcM_OffStatus(link, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
 if (!g_global_arc_loaded) {
 int res_state = dComIfG_resLoad(&g_global_res_phase, CUSTOM_ARC_NAME);
 if (res_state == cPhs_COMPLEATE_e) {
@@ -1055,4 +1084,4 @@ g_clone_actor_handle = 0;
 }
 return MOD_OK;
 }
-}    
+}
