@@ -380,7 +380,6 @@ self->playing_attack_anim = false;
 self->current_move = MOVE_BASIC_SLASH;
 self->current.pos.y = resolve_ground_height(self->current.pos, self->current.pos.y);
 self->cached_ground_y = self->current.pos.y;
-// Grupo neutro (0) para nao ativar a invisibilidade de proximidade do Link original
 self->cc_stts.Init(100, 0, self);
 self->at_sph.Set(s_at_sph_src);
 self->at_sph.SetStts(&self->cc_stts);
@@ -406,8 +405,7 @@ u16 sword = dComIfGs_getSelectEquipSword();
 if (sword == dItemNo_LIGHT_SWORD_e) return 4;
 if (sword == dItemNo_MASTER_SWORD_e) return 2;
 return 1;
-}
-static bool is_summon_button_pressed() {
+}static bool is_summon_button_pressed() {
 if (dComIfGp_event_runCheck() || dComIfGp_isPauseFlag()) {
 return false;
 }
@@ -630,7 +628,40 @@ enemy->speedF = -18.0f;
 enemy->speed.y = 12.0f;
 dComIfGp_setHitMark(1, target, &hit_pos, &self->shape_angle, nullptr, 0);
 link->seStartSystem(Z2SE_HIT_SWORD);
-if (enemy->health == 0) enemy->onDownFlg();n == 0) {
+if (enemy->health == 0) enemy->onDownFlg();
+}
+}
+}
+if (self->attack_timer == 0 && !self->playing_attack_anim && !self->is_guarding && self->equip_transition_timer == 0) {
+self->current_move = choose_clone_technique(unlocked_skills);
+self->slash_variant = std::rand() % 2;
+self->playing_attack_anim = true;
+link->seStartSystem(Z2SE_AL_SWORD_SWING_S);
+self->attack_timer = CLONE_ATTACK_COOLDOWN;
+}
+}
+} else if (!is_stunned) {
+self->is_guarding = false;
+if (self->weapons_drawn && !self->playing_attack_anim) {
+if (self->sheathe_countdown > 0) {
+self->sheathe_countdown--;
+} else {
+self->weapons_drawn = false;
+self->equip_transition_timer = 18;
+link->seStartSystem(Z2SE_SY_CURSOR_OK);
+}
+}
+if (!self->playing_attack_anim) {
+float follow_dist = 145.0f + 45.0f * (float)self->slot_index;
+float dx = link->current.pos.x - self->current.pos.x;
+float dz = link->current.pos.z - self->current.pos.z;
+float dist = std::sqrt(dx * dx + dz * dz);
+s16 desired_yaw = cM_atan2s(dx, dz);
+cLib_addCalcAngleS(&self->shape_angle.y, desired_yaw, 4, 0x1500, 0x180);
+self->current.angle.y = self->shape_angle.y;
+if (dist > follow_dist) {
+self->is_moving = true;
+if (dist > CLONE_ROLL_DIST && self->roll_timer == 0 && self->roll_cooldown == 0) {
 self->roll_timer = CLONE_ROLL_DURATION;
 self->roll_cooldown = 30;
 }
@@ -827,7 +858,6 @@ g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
 mDoExt_modelEntryDL(self->shield_model);
 }
 }
-// Restaura a estrutura de luz/transparencia do Link original
 daAlink_c* link = daAlink_getAlinkActorClass();
 if (link) {
 g_env_light.settingTevStruct(0, &link->current.pos, &link->tevStr);
@@ -844,8 +874,7 @@ slot = i;
 break;
 }
 }
-if (slot == -1) return;
-float side_sign = (slot % 2 == 0) ? 1.0f : -1.0f;
+if (slot == -1) return;float side_sign = (slot % 2 == 0) ? 1.0f : -1.0f;
 float side_dist = 145.0f + 55.0f * (float)(slot / 2);
 float back_dist = -45.0f * (float)(slot / 2);
 s16 side_angle = link->shape_angle.y + 0x4000;
@@ -869,8 +898,7 @@ params.scale.x = CLONE_SCALE;
 params.scale.y = CLONE_SCALE;
 params.scale.z = CLONE_SCALE;
 ActorId new_id = 0;
-if (svc_actor->create_actor(mod_ctx, g_clone_profile, &params, &new_id)
-== MOD_OK && new_id != 0) {
+if (svc_actor->create_actor(mod_ctx, g_clone_profile, &params, &new_id) == MOD_OK && new_id != 0) {
 g_clone_ids[slot] = new_id;
 link->seStartSystem(Z2SE_SY_CURSOR_OK);
 }
