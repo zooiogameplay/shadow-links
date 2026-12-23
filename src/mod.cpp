@@ -7,9 +7,9 @@
 #include "JSystem/J3DGraphBase/J3DPacket.h"
 #include "JSystem/J3DGraphBase/J3DSys.h"
 #include "JSystem/J3DGraphLoader/J3DModelLoader.h"
+#include "JSystem/JKernel/JKRArchive.h"
 #include "JSystem/JKernel/JKRDvdRipper.h"
 #include "JSystem/JKernel/JKRHeap.h"
-#include "JSystem/JKernel/JKRMemArchive.h"
 #include "d/actor/d_a_alink.h"
 #include "d/d_bg_s.h"
 #include "d/d_bg_s_gnd_chk.h"
@@ -24,6 +24,9 @@
 #include <dolphin/gx.h>
 
 #ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -112,7 +115,7 @@ static bool g_summon_btn_was_pressed = false;
 static CloneBatchDrawPacket g_batch_packet;
 static int g_batch_drawn_tick = -1;
 
-static JKRMemArchive* g_darklnk_arc = nullptr;
+static JKRArchive* g_darklnk_arc = nullptr;
 static J3DModelData* g_loaded_model_datas[8] = {nullptr};
 static int g_loaded_model_count = 0;
 static int g_loaded_body_idx = -1;
@@ -284,7 +287,6 @@ static void ensure_darklnk_archive_loaded() {
     u8* rarc_buffer = nullptr;
     size_t rarc_size = 0;
 
-    // 1. Tenta carregar pelo VFS interno do Dusklight
     const char* dvd_paths[] = {
         "/res/Object/DarkLnk.arc",
         "res/Object/DarkLnk.arc",
@@ -300,7 +302,6 @@ static void ensure_darklnk_archive_loaded() {
         }
     }
 
-    // 2. Tenta localizar relativo a propria DLL do mod no Windows (funciona com .dusk extraido ou pasta de mod)
 #ifdef _WIN32
     if (!rarc_buffer) {
         HMODULE hMod = nullptr;
@@ -308,7 +309,6 @@ static void ensure_darklnk_archive_loaded() {
                                (LPCSTR)&ensure_darklnk_archive_loaded, &hMod) && hMod) {
             char dll_path[MAX_PATH] = {0};
             if (GetModuleFileNameA(hMod, dll_path, MAX_PATH) > 0) {
-                // Sobe ate a pasta raiz do mod (ex: .../lib/clones_link.dll -> .../res/Object/DarkLnk.arc)
                 char* last_slash = std::strrchr(dll_path, '\\');
                 if (!last_slash) last_slash = std::strrchr(dll_path, '/');
                 if (last_slash) {
@@ -332,7 +332,6 @@ static void ensure_darklnk_archive_loaded() {
     }
 #endif
 
-    // 3. Fallback: caminhos relativos ao executavel do Dusklight
     if (!rarc_buffer) {
         const char* rel_paths[] = {
             "res/Object/DarkLnk.arc",
@@ -350,8 +349,8 @@ static void ensure_darklnk_archive_loaded() {
         return;
     }
 
-    g_darklnk_arc = new JKRMemArchive();
-    if (!g_darklnk_arc || !g_darklnk_arc->mount(rarc_buffer, JKRGetCurrentHeap(), JKRMEMBREAK_FLAG_UNKNOWN1)) {
+    g_darklnk_arc = JKRArchive::mount(rarc_buffer, JKRGetCurrentHeap(), JKRArchive::MOUNT_DIRECTION_HEAD);
+    if (!g_darklnk_arc) {
         return;
     }
 
@@ -446,7 +445,6 @@ static void draw_clone_weapons_and_fallback(DarkCloneActor* self) {
         return;
     }
 
-    // Fallback leve de 10 partes caso DarkLnk.arc ainda nao tenha sido carregado (garante visibilidade 100%)
     cXyz draw_pos{
         self->current.pos.x + self->render_lunge * cM_ssin(self->shape_angle.y),
         self->current.pos.y + self->render_jump_y,
@@ -489,16 +487,17 @@ void CloneBatchDrawPacket::draw() {
     GXSetChanCtrl(GX_COLOR0A0, GX_FALSE, GX_SRC_REG, GX_SRC_REG, 0, GX_DF_NONE, GX_AF_NONE);
     GXSetNumTexGens(0);
     GXSetNumTevStages(1);
-GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
-GXSetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
-GXSetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
-GXSetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
-GXSetCullMode(GX_CULL_NONE);
-GXSetCurrentMtx(GX_PNMTX0);
-for (int i = 0; i < MAX_CLONES; ++i) {
-if (g_clone_ids[i] != 0) {
-DarkCloneActor* clone = (DarkCloneActor*)fopAcM_SearchByID(g_clone_ids[i]);
-if (clone) {
+    GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD_NULL, GX_TEXMAP_NULL, GX_COLOR0A0);
+    GXSetTevOp(GX_TEVSTAGE0, GX_PASSCLR);
+    GXSetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR);
+    GXSetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
+    GXSetCullMode(GX_CULL_NONE);
+    GXSetCurrentMtx(GX_PNMTX0);
+
+    for (int i = 0; i < MAX_CLONES; ++i) {
+        if (g_clone_ids[i] != 0) {
+            DarkCloneActor* clone = (DarkCloneActor*)fopAcM_SearchByID(g_clone_ids[i]);
+            if (clone) {
 draw_clone_weapons_and_fallback(clone);
 }
 }
