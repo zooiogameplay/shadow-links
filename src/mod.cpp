@@ -2,7 +2,7 @@
 #include "mods/svc/actor.h"
 #include "mods/svc/log.hpp"
 
-#include "JSystem/J3DGraphAnimator/J3DMaterial.h"
+#include "JSystem/J3DGraphBase/J3DMaterial.h"
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
 #include "JSystem/J3DGraphBase/J3DDrawBuffer.h"
 #include "JSystem/J3DGraphBase/J3DPacket.h"
