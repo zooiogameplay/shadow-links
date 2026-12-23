@@ -83,6 +83,7 @@ struct DarkCloneActor : public fopAc_ac_c {
     mDoExt_bckAnm bck_anm;
     J3DAnmTransform* cached_bcks[ANIM_COUNT];
     CloneAnimState current_anim;
+    bool bck_ready;
     bool models_initialized;
     dCcD_Stts cc_stts;
     dCcD_Sph at_sph;
@@ -206,7 +207,10 @@ static J3DAnmTransform* find_official_link_bck(const char* name_a, const char* n
             if (!names[n]) continue;
             void* res = dComIfG_getObjectRes(arcs[a], names[n]);
             if (res) {
-                return (J3DAnmTransform*)res;
+                J3DAnmTransform* anm = (J3DAnmTransform*)res;
+                if (anm->getTotalFrameCount() > 0 && anm->getTotalFrameCount() < 10000) {
+                    return anm;
+                }
             }
         }
     }
@@ -214,6 +218,7 @@ static J3DAnmTransform* find_official_link_bck(const char* name_a, const char* n
 }
 
 static void init_clone_bck_animations(DarkCloneActor* self) {
+    self->bck_ready = false;
     for (int i = 0; i < ANIM_COUNT; ++i) self->cached_bcks[i] = nullptr;
 
     self->cached_bcks[ANIM_IDLE] = find_official_link_bck("bck/waits.bck", "waits.bck");
@@ -248,30 +253,22 @@ static void init_clone_bck_animations(DarkCloneActor* self) {
             break;
         }
     }
-    if (!any_valid) {
-        for (u16 idx = 0; idx < 60; ++idx) {
-            void* r = dComIfG_getObjectRes("Alink", idx);
-            if (r) {
-                const u8* hdr = (const u8*)r;
-                if (hdr[0] == 'J' && hdr[1] == '3' && hdr[2] == 'D' && hdr[3] == '1') {
-                    any_valid = (J3DAnmTransform*)r;
-                    break;
-                }
-            }
-        }
-    }
+    if (!any_valid) return;
+
     for (int i = 0; i < ANIM_COUNT; ++i) {
         if (!self->cached_bcks[i]) self->cached_bcks[i] = any_valid;
     }
 
     if (self->body_model && self->cached_bcks[ANIM_IDLE]) {
-        self->bck_anm.init(self->cached_bcks[ANIM_IDLE], 1, J3DFrameCtrl::EMode_LOOP, 1.0f, 0, -1, false);
-        self->current_anim = ANIM_IDLE;
+        if (self->bck_anm.init(self->cached_bcks[ANIM_IDLE], 1, J3DFrameCtrl::EMode_LOOP, 1.0f, 0, -1, false)) {
+            self->current_anim = ANIM_IDLE;
+            self->bck_ready = true;
+        }
     }
 }
 
 static void set_clone_anim_state(DarkCloneActor* self, CloneAnimState next_state, float speed, int loop_mode) {
-    if (!self->body_model) return;
+    if (!self->body_model || !self->bck_ready) return;
     J3DAnmTransform* target_bck = self->cached_bcks[next_state];
     if (!target_bck) return;
 
@@ -289,6 +286,7 @@ static int clone_create_heap(fopAc_ac_c* actor_ptr) {
     self->head_model = nullptr;
     self->face_model = nullptr;
     self->hands_model = nullptr;
+    self->bck_ready = false;
 
     J3DModelData* body_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/body.bmd", "body.bmd", "bmdv/body.bmd");
     if (!body_md) {
@@ -478,6 +476,7 @@ static int clone_actor_create(void* ptr) {
     self->hands_model = nullptr;
     for (int i = 0; i < ANIM_COUNT; ++i) self->cached_bcks[i] = nullptr;
     self->current_anim = ANIM_IDLE;
+    self->bck_ready = false;
     self->models_initialized = false;
 
     self->slot_index = (int)(fopAcM_GetParam(self) & 0xFF);
@@ -632,7 +631,7 @@ static int clone_actor_execute(void* ptr) {
         int res_state = dComIfG_resLoad(&self->res_phase, CUSTOM_ARC_NAME);
         if (res_state == cPhs_COMPLEATE_e) {
             self->models_initialized = true;
-            if (fopAcM_entrySolidHeap(self, clone_create_heap, 0x200000) && self->body_model) {
+            if (fopAcM_entrySolidHeap(self, clone_create_heap, 0x400000) && self->body_model) {
                 fopAcM_SetMtx(self, self->body_model->getBaseTRMtx());
             }
         } else if (res_state == cPhs_ERROR_e || res_state == cPhs_UNK3_e) {
@@ -724,7 +723,7 @@ static int clone_actor_execute(void* ptr) {
                 if (!enemy->checkDeadFlg()) {
                     cXyz hit_pos(target->current.pos.x, target->current.pos.y + 65.0f, target->current.pos.z);
                     if (self->current_move == MOVE_SHIELD_BASH) {
-                        enemy->onDownFlg();
+enemy->onDownFlg();
 enemy->speedF = -24.0f;
 enemy->speed.y = 14.0f;
 dComIfGp_setHitMark(2, target, &hit_pos, &self->shape_angle, nullptr, 0);
@@ -799,6 +798,7 @@ self->render_pitch_x = pitch_x;
 self->render_jump_y = jump_y;
 self->render_lunge = lunge;
 if (self->body_model) {
+if (self->bck_ready) {
 if (is_slashing) {
 if (self->current_move == MOVE_HELM_SPLITTER || self->current_move == MOVE_JUMP_STRIKE) {
 set_clone_anim_state(self, ANIM_JUMP, 1.35f, J3DFrameCtrl::EMode_NONE);
@@ -813,6 +813,7 @@ set_clone_anim_state(self, ANIM_RUN, 1.25f, J3DFrameCtrl::EMode_LOOP);
 set_clone_anim_state(self, ANIM_IDLE, 1.0f, J3DFrameCtrl::EMode_LOOP);
 }
 self->bck_anm.play();
+}
 cXyz draw_pos{
 self->current.pos.x + lunge * cM_ssin(self->shape_angle.y),
 self->current.pos.y + jump_y,
@@ -823,9 +824,9 @@ mDoMtx_stack_c::ZXYrotM(pitch_x, render_yaw, 0);
 mDoMtx_stack_c::transM(0.0f, -45.0f, 0.0f);
 mDoMtx_stack_c::scaleM(CLONE_SCALE, CLONE_SCALE, CLONE_SCALE);
 self->body_model->setBaseTRMtx(mDoMtx_stack_c::get());
-self->bck_anm.entry(self->body_model->getModelData());
+if (self->bck_ready) self->bck_anm.entry(self->body_model->getModelData());
 self->body_model->calc();
-self->bck_anm.remove(self->body_model->getModelData());
+if (self->bck_ready) self->bck_anm.remove(self->body_model->getModelData());
 }
 cXyz body_center{self->current.pos.x, self->current.pos.y + 70.0f, self->current.pos.z};
 self->tg_sph.SetC(body_center);
