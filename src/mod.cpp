@@ -236,7 +236,7 @@ static void deform_clone_skeleton_pose(DarkCloneActor* self) {
         rotate_joint_and_children(mdl, 26, 28, -swing, 0, 0);
     }
 
-    mdl->calcSkinDeform();
+        mdl->viewCalc();
 }
 
 static J3DModelData* find_bmd_in_arc(const char* arc_name, const char* name_a, const char* name_b, const char* name_c) {
