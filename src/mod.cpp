@@ -263,7 +263,7 @@ static int clone_create_heap(fopAc_ac_c* actor_ptr) {
     u16 jnum = body_md->getJointNum();
     for (u16 j = 0; j < jnum; ++j) {
         J3DJoint* jnt = body_md->getJointNodePointer(j);
-        if (jnt) jnt->setCallBack((J3DNodeCallBack)clone_joint_callback);
+                if (jnt) jnt->setCallBack(clone_joint_callback);
     }
 
     self->body_model = mDoExt_J3DModel__create(body_md, 0x80000, 0x11000084);
