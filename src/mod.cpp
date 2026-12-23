@@ -38,6 +38,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include "darklnk_embedded.h"
 
 DEFINE_MOD();
 
