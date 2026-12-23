@@ -38,6 +38,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+
 #include "darklnk_embedded.h"
 
 DEFINE_MOD();
@@ -242,32 +243,6 @@ static u8* decompress_yaz0_to_jkr_heap(const u8* src, size_t src_size, size_t* o
     *out_size = src_size;
     return copy;
 }
-
-static u8* read_disk_file_to_jkr_heap(const char* path, size_t* out_size) {
-    FILE* f = std::fopen(path, "rb");
-    if (!f) return nullptr;
-    std::fseek(f, 0, SEEK_END);
-    long sz = std::ftell(f);
-    std::fseek(f, 0, SEEK_SET);
-    if (sz <= 16 || sz > 16 * 1024 * 1024) {
-        std::fclose(f);
-        return nullptr;
-    }
-    u8* raw = (u8*)std::malloc((size_t)sz);
-    if (!raw) {
-        std::fclose(f);
-        return nullptr;
-    }
-    size_t read_n = std::fread(raw, 1, (size_t)sz, f);
-    std::fclose(f);
-    if (read_n != (size_t)sz) {
-        std::free(raw);
-        return nullptr;
-    }
-    u8* result = decompress_yaz0_to_jkr_heap(raw, (size_t)sz, out_size);
-    std::free(raw);
-    return result;
-}
 static J3DModelData* compile_bmd_data(void* bmd_bytes) {
     if (!bmd_bytes) return nullptr;
     const u8* hdr = (const u8*)bmd_bytes;
@@ -285,67 +260,8 @@ static void ensure_darklnk_archive_loaded() {
     if (g_arc_init_attempted) return;
     g_arc_init_attempted = true;
 
-    u8* rarc_buffer = nullptr;
     size_t rarc_size = 0;
-
-    const char* dvd_paths[] = {
-        "/res/Object/DarkLnk.arc",
-        "res/Object/DarkLnk.arc",
-        "/Object/DarkLnk.arc"
-    };
-    for (const char* dp : dvd_paths) {
-        u32 dvd_size = 0;
-        void* dvd_ptr = JKRDvdToMainRam(dp, nullptr, EXPAND_SWITCH_UNKNOWN0, 0, nullptr, JKRDvdRipper::ALLOC_DIRECTION_FORWARD, 0, nullptr, &dvd_size);
-        if (dvd_ptr && dvd_size > 16) {
-            rarc_buffer = decompress_yaz0_to_jkr_heap((const u8*)dvd_ptr, (size_t)dvd_size, &rarc_size);
-            JKRHeap::free(dvd_ptr, nullptr);
-            if (rarc_buffer) break;
-        }
-    }
-
-#ifdef _WIN32
-    if (!rarc_buffer) {
-        HMODULE hMod = nullptr;
-        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                               (LPCSTR)&ensure_darklnk_archive_loaded, &hMod) && hMod) {
-            char dll_path[MAX_PATH] = {0};
-            if (GetModuleFileNameA(hMod, dll_path, MAX_PATH) > 0) {
-                char* last_slash = std::strrchr(dll_path, '\\');
-                if (!last_slash) last_slash = std::strrchr(dll_path, '/');
-                if (last_slash) {
-                    *last_slash = '\0';
-                    char candidate[MAX_PATH];
-                    std::snprintf(candidate, MAX_PATH, "%s\\res\\Object\\DarkLnk.arc", dll_path);
-                    rarc_buffer = read_disk_file_to_jkr_heap(candidate, &rarc_size);
-
-                    if (!rarc_buffer) {
-                        char* parent_slash = std::strrchr(dll_path, '\\');
-                        if (!parent_slash) parent_slash = std::strrchr(dll_path, '/');
-                        if (parent_slash) {
-                            *parent_slash = '\0';
-                            std::snprintf(candidate, MAX_PATH, "%s\\res\\Object\\DarkLnk.arc", dll_path);
-                            rarc_buffer = read_disk_file_to_jkr_heap(candidate, &rarc_size);
-                        }
-                    }
-                }
-            }
-        }
-    }
-#endif
-
-    if (!rarc_buffer) {
-        const char* rel_paths[] = {
-            "res/Object/DarkLnk.arc",
-            "mods/com.custom.clones_link/res/Object/DarkLnk.arc",
-            "mods/clones_link/res/Object/DarkLnk.arc",
-            "DarkLnk.arc"
-        };
-        for (const char* rp : rel_paths) {
-            rarc_buffer = read_disk_file_to_jkr_heap(rp, &rarc_size);
-            if (rarc_buffer) break;
-        }
-    }
-
+    u8* rarc_buffer = decompress_yaz0_to_jkr_heap(g_darklnk_arc_data, g_darklnk_arc_size, &rarc_size);
     if (!rarc_buffer || rarc_size < 32) {
         return;
     }
@@ -499,13 +415,15 @@ void CloneBatchDrawPacket::draw() {
         if (g_clone_ids[i] != 0) {
             DarkCloneActor* clone = (DarkCloneActor*)fopAcM_SearchByID(g_clone_ids[i]);
             if (clone) {
-draw_clone_weapons_and_fallback(clone);
+                draw_clone_weapons_and_fallback(clone);
+            }
+        }
+    }
+
+    j3dSys.reinitGX();
+    GXSetNumIndStages(0);
 }
-}
-}
-j3dSys.reinitGX();
-GXSetNumIndStages(0);
-}static int clone_create_heap(fopAc_ac_c* actor_ptr) {
+static int clone_create_heap(fopAc_ac_c* actor_ptr) {
     DarkCloneActor* self = (DarkCloneActor*)actor_ptr;
     self->body_model = nullptr;
     self->sub_model_count = 0;
@@ -766,7 +684,8 @@ static int clone_actor_execute(void* ptr) {
                 if (!enemy->checkDeadFlg()) {
                     cXyz hit_pos(target->current.pos.x, target->current.pos.y + 65.0f, target->current.pos.z);
                     if (self->current_move == MOVE_SHIELD_BASH) {
-                        enemy->onDownFlg();enemy->speedF = -24.0f;
+                        enemy->onDownFlg();
+enemy->speedF = -24.0f;
 enemy->speed.y = 14.0f;
 dComIfGp_setHitMark(2, target, &hit_pos, &self->shape_angle, nullptr, 0);
 link->seStartSystem(Z2SE_HIT_METAL_WEAPON);
