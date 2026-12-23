@@ -37,11 +37,11 @@ static constexpr int MAX_TARGETS = 64;
 static constexpr int CLONE_HEARTS = 16;
 static constexpr int CLONE_MAX_HP = CLONE_HEARTS * 4;
 static constexpr float CLONE_SCALE = 1.0f;
-static constexpr float CLONE_WALK_SPEED = 7.5f;
+static constexpr float CLONE_WALK_SPEED = 6.5f;
 static constexpr float CLONE_RUN_SPEED = 18.0f;
 static constexpr float CLONE_ROLL_SPEED = 26.0f;
-static constexpr float CLONE_ROLL_DIST = 320.0f;
-static constexpr float CLONE_ATTACK_RANGE = 165.0f;
+static constexpr float CLONE_ROLL_DIST = 360.0f;
+static constexpr float CLONE_ATTACK_RANGE = 185.0f;
 static constexpr float CLONE_STOP_DIST = 128.0f;
 static constexpr int CLONE_ATTACK_COOLDOWN = 52;
 static constexpr int CLONE_ROLL_DURATION = 28;
@@ -275,7 +275,6 @@ static void resolve_clone_skeleton_joints(DarkCloneActor* self) {
         if (idx_hl >= 0 && idx_hl < jnum) self->jnt_weapon_l = (u16)idx_hl;
     }
 
-    // Junta nativa do escudo no antebraco direito ('shield' ou 'weaponR')
     int idx_shd_arm = find_joint_index_by_name(md, "shield");
     if (idx_shd_arm < 0) idx_shd_arm = find_joint_index_by_name(md, "weaponR");
     if (idx_shd_arm >= 0 && idx_shd_arm < jnum) {
@@ -287,7 +286,6 @@ static void resolve_clone_skeleton_joints(DarkCloneActor* self) {
         if (idx_ar2 >= 0 && idx_ar2 < jnum) self->jnt_shield_arm = (u16)idx_ar2;
     }
 
-    // Junta nativa do escudo nas costas ('back' ou 'shieldBack')
     int idx_shd_back = find_joint_index_by_name(md, "back");
     if (idx_shd_back < 0) idx_shd_back = find_joint_index_by_name(md, "shieldBack");
     if (idx_shd_back >= 0 && idx_shd_back < jnum) {
@@ -320,9 +318,9 @@ static J3DAnmTransform* get_rarc_bck_direct(const char* name_a, const char* name
         std::snprintf(buf_up, sizeof(buf_up), "BCK/%s", raw_names[n]);
         const char* candidates[3] = {raw_names[n], buf_low, buf_up};
         for (int c = 0; c < 3; ++c) {
-void* res = dComIfG_getObjectRes(CUSTOM_ARC_NAME, candidates[c]);
-if (res) {
-J3DAnmTransform* anm = (J3DAnmTransform*)res;
+            void* res = dComIfG_getObjectRes(CUSTOM_ARC_NAME, candidates[c]);
+            if (res) {
+                J3DAnmTransform* anm = (J3DAnmTransform*)res;
 if (anm->getFrameMax() > 0 && anm->getFrameMax() < 10000) {
 return anm;
 }
@@ -336,10 +334,11 @@ self->bck_ready = false;
 for (int i = 0; i < ANIM_COUNT; ++i) self->cached_bcks[i] = nullptr;
 self->cached_bcks[ANIM_IDLE_ARMED]      = get_rarc_bck_direct("waits.bck", "waitst.bck");
 self->cached_bcks[ANIM_IDLE_UNARMED]    = get_rarc_bck_direct("waitb.bck", "waitf.bck", "waitd.bck");
-self->cached_bcks[ANIM_WALK_UNARMED]    = get_rarc_bck_direct("dasha.bck", "walks.bck", "dashb.bck");
+// dashb.bck e a caminhada leve (analogico pouco inclinado); dasha.bck e a corrida normal
+self->cached_bcks[ANIM_WALK_UNARMED]    = get_rarc_bck_direct("dashb.bck", "walks.bck", "dasha.bck");
 self->cached_bcks[ANIM_WALK_ARMED]      = get_rarc_bck_direct("walks.bck", "dashs.bck");
 self->cached_bcks[ANIM_RUN_ARMED]       = get_rarc_bck_direct("dashs.bck", "walks.bck");
-self->cached_bcks[ANIM_RUN_UNARMED]     = get_rarc_bck_direct("dashb.bck", "dasha.bck", "walks.bck");
+self->cached_bcks[ANIM_RUN_UNARMED]     = get_rarc_bck_direct("dasha.bck", "dashb.bck", "walks.bck");
 self->cached_bcks[ANIM_ROLL]            = get_rarc_bck_direct("rollf.bck", "rollfgood.bck");
 self->cached_bcks[ANIM_GUARD]           = get_rarc_bck_direct("at.bck", "atb.bck");
 self->cached_bcks[ANIM_GUARD_HIT]       = get_rarc_bck_direct("atdefs.bck", "atdefl.bck", "atdefr.bck");
@@ -773,7 +772,7 @@ cLib_addCalcAngleS(&self->shape_angle.y, desired_yaw, 4, 0x1500, 0x180);
 self->current.angle.y = self->shape_angle.y;
 if (dist > follow_dist) {
 self->is_moving = true;
-if (dist < follow_dist + 95.0f) {
+if (dist < follow_dist + 190.0f) {
 self->is_walking = true;
 self->current.pos.x += (dx / dist) * CLONE_WALK_SPEED;
 self->current.pos.z += (dz / dist) * CLONE_WALK_SPEED;
@@ -788,8 +787,7 @@ self->current.pos.z += (dz / dist) * current_speed;
 }
 }
 }
-}
-if ((self->anim_tick + self->slot_index) % 3 == 0) {
+}if ((self->anim_tick + self->slot_index) % 3 == 0) {
 self->cached_ground_y = resolve_ground_height(self->current.pos, link->current.pos.y);
 }
 self->current.pos.y += (self->cached_ground_y - self->current.pos.y) * 0.45f;
@@ -840,7 +838,8 @@ else if (self->current_move == MOVE_BACK_SLICE) atk_anim = ANIM_BACK_SLICE;
 else if (self->current_move == MOVE_HELM_SPLITTER) atk_anim = ANIM_HELM_SPLITTER;
 else if (self->current_move == MOVE_MORTAL_DRAW) atk_anim = ANIM_MORTAL_DRAW;
 else if (self->current_move == MOVE_JUMP_STRIKE) atk_anim = ANIM_JUMP_STRIKE;
-else if (self->current_move == MOVE_GREAT_SPIN) atk_anim = ANIM_SPIN_ATTACK;bool starting_now = (self->attack_timer == CLONE_ATTACK_COOLDOWN);
+else if (self->current_move == MOVE_GREAT_SPIN) atk_anim = ANIM_SPIN_ATTACK;
+bool starting_now = (self->attack_timer == CLONE_ATTACK_COOLDOWN);
 set_clone_anim_state(self, atk_anim, 1.0f, J3DFrameCtrl::EMode_NONE, starting_now);
 if (!starting_now && (self->bck_anm.isStop() || self->attack_timer == 0)) {
 self->playing_attack_anim = false;
@@ -849,8 +848,7 @@ self->playing_attack_anim = false;
 set_clone_anim_state(self, ANIM_GUARD, 1.0f, J3DFrameCtrl::EMode_LOOP);
 } else if (self->is_moving) {
 if (self->is_walking) {
-float walk_spd = self->weapons_drawn ? 1.0f : 0.72f;
-set_clone_anim_state(self, self->weapons_drawn ? ANIM_WALK_ARMED : ANIM_WALK_UNARMED, walk_spd, J3DFrameCtrl::EMode_LOOP);
+set_clone_anim_state(self, self->weapons_drawn ? ANIM_WALK_ARMED : ANIM_WALK_UNARMED, 0.85f, J3DFrameCtrl::EMode_LOOP);
 } else {
 set_clone_anim_state(self, self->weapons_drawn ? ANIM_RUN_ARMED : ANIM_RUN_UNARMED, 1.05f, J3DFrameCtrl::EMode_LOOP);
 }
@@ -940,14 +938,13 @@ mDoExt_modelEntryDL(self->head_model);
 if (self->face_model && head_mtx) {
 self->face_model->setBaseTRMtx(head_mtx);
 self->face_model->calc();
-g_env_light.setLightTevColorType_MAJI(self->face_model, &self->tevStr);
-mDoExt_modelEntryDL(self->face_model
-);
+g_env_light.setLightTevColorType_MAJI(
+self->face_model, &self->tevStr);
+mDoExt_modelEntryDL(self->face_model);
 }
 dKy_tevstr_c w_tev = self->tevStr;
 w_tev.AmbCol.r = 14; w_tev.AmbCol.g = 14; w_tev.AmbCol.b = 22;
 w_tev.TevColor.r = -80; w_tev.TevColor.g = -80; w_tev.TevColor.b = -65;
-// Bainha presa na junta nativa 'saya' / 'pod'
 if (self->sheath_model && pod_mtx) {
 mDoMtx_stack_c::copy(pod_mtx);
 if (!self->has_dedicated_pod) {
@@ -964,7 +961,6 @@ if (self->playing_equip_anim && self->equip_transition_timer > 12) {
 show_in_hand = !self->weapons_drawn;
 }
 if (show_in_hand) {
-// Espada na mao esquerda ('weaponL')
 if (self->sword_model && wl_mtx) {
 mDoMtx_stack_c::copy(wl_mtx);
 if (!self->has_dedicated_weapon_l) {
@@ -975,7 +971,6 @@ self->sword_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
 mDoExt_modelEntryDL(self->sword_model);
 }
-// Escudo no antebraco direito ('shield' / 'weaponR' ou 'armR2')
 if (self->shield_model && shd_mtx) {
 mDoMtx_stack_c::copy(shd_mtx);
 if (!self->has_dedicated_shield_arm) {
@@ -995,7 +990,7 @@ if (!self->has_dedicated_pod) {
 mDoMtx_stack_c::transM(6.0f, 18.0f, -11.0f);
 mDoMtx_stack_c::ZXYrotM(0, -16384, -22500);
 } else {
-mDoMtx_stack_c::transM(0.0f, 0.0f, 42.0f);
+mDoMtx_stack_c::transM(0.0f, 0.0f, 44.0f);
 mDoMtx_stack_c::ZXYrotM(0, 32768, 0);
 }
 self->sword_model->setBaseTRMtx(mDoMtx_stack_c::get());
@@ -1003,12 +998,12 @@ self->sword_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
 mDoExt_modelEntryDL(self->sword_model);
 }
-// Escudo guardado nas costas sobre a bainha ('back' ou 'saya')
+// Escudo guardado plano nas costas sobre a bainha
 if (self->shield_model && shb_mtx) {
 mDoMtx_stack_c::copy(shb_mtx);
 if (!self->has_dedicated_shield_back) {
-mDoMtx_stack_c::transM(-3.0f, 5.0f, -6.0f);
-mDoMtx_stack_c::ZXYrotM(16384, 0, -16384);
+mDoMtx_stack_c::transM(0.0f, 10.0f, -14.0f);
+mDoMtx_stack_c::ZXYrotM(-16384, 0, 16384);
 }
 self->shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->shield_model->calc();
