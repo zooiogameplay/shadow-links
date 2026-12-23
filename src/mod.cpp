@@ -106,7 +106,8 @@ static int g_batch_drawn_tick = -1;
 static J3DModelData* g_loaded_model_datas[8] = {nullptr};
 static int g_loaded_model_count = 0;
 static int g_loaded_body_idx = -1;
-static bool g_arc_init_attempted = false;
+static bool g_arc_set_called = false;
+static bool g_arc_parsed = false;
 
 static const dCcD_SrcSph s_at_sph_src = {
     {
@@ -175,37 +176,34 @@ static float resolve_ground_height(const cXyz& pos, float fallback_y) {
     }
     return fallback_y;
 }
-
-static void ensure_darklnk_archive_loaded() {
-    if (g_arc_init_attempted) return;
-    g_arc_init_attempted = true;
+static void poll_darklnk_archive_loading() {
+    if (g_arc_parsed) return;
 
     JKRHeap* sys_heap = JKRGetSystemHeap();
     if (!sys_heap) sys_heap = JKRGetCurrentHeap();
     if (!sys_heap) return;
 
-    dRes_info_c* res_info = dComIfG_getObjectResInfo("DarkLnk");
-    if (!res_info) {
-        dRes_info_c* obj_table = g_dComIfG_gameInfo.mResControl.mObjectInfo;
-        const char* paths[] = {"/res/Object/", "res/Object/", "/Object/"};
-        for (const char* p : paths) {
-            for (int s = 0; s < 128; ++s) {
-                if (obj_table[s].getCount() == 0 && obj_table[s].getArchive() == nullptr) {
-                    if (obj_table[s].set("DarkLnk", p, 0, sys_heap)) {
-                        int load_st = obj_table[s].loadResource();
-                        if (load_st >= 0 && obj_table[s].getArchive() != nullptr) {
-                            res_info = &obj_table[s];
-                        } else {
-                            obj_table[s].deleteArchiveRes();
-                        }
-                    }
-                    break;
-                }
-            }
-            if (res_info) break;
+    if (!g_arc_set_called) {
+        if (dComIfG_getObjectResInfo("DarkLnk") != nullptr) {
+            g_arc_set_called = true;
+        } else if (dComIfG_setObjectRes("DarkLnk", 0, sys_heap) != 0) {
+            g_arc_set_called = true;
+        } else {
+            return;
         }
     }
 
+    int sync_st = dComIfG_syncObjectRes("DarkLnk");
+    if (sync_st < 0) {
+        g_arc_parsed = true;
+        return;
+    }
+    if (sync_st > 0) {
+        return;
+    }
+
+    g_arc_parsed = true;
+    dRes_info_c* res_info = dComIfG_getObjectResInfo("DarkLnk");
     if (!res_info || !res_info->getArchive()) {
         return;
     }
@@ -374,7 +372,6 @@ void CloneBatchDrawPacket::draw() {
     j3dSys.reinitGX();
     GXSetNumIndStages(0);
 }
-
 static int clone_create_heap(fopAc_ac_c* actor_ptr) {
     DarkCloneActor* self = (DarkCloneActor*)actor_ptr;
     self->body_model = nullptr;
@@ -400,7 +397,7 @@ static int clone_actor_create(void* ptr) {
     DarkCloneActor* self = (DarkCloneActor*)ptr;
     fopAcM_ct(self, DarkCloneActor);
 
-    ensure_darklnk_archive_loaded();
+    poll_darklnk_archive_loading();
     fopAcM_entrySolidHeap(self, clone_create_heap, 0x200000);
 
     self->slot_index = (int)(fopAcM_GetParam(self) & 0xFF);
@@ -636,7 +633,7 @@ static int clone_actor_execute(void* ptr) {
                 if (!enemy->checkDeadFlg()) {
                     cXyz hit_pos(target->current.pos.x, target->current.pos.y + 65.0f, target->current.pos.z);
                     if (self->current_move == MOVE_SHIELD_BASH) {
-                        enemy->onDownFlg();
+enemy->onDownFlg();
 enemy->speedF = -24.0f;
 enemy->speed.y = 14.0f;
 dComIfGp_setHitMark(2, target, &hit_pos, &self->shape_angle, nullptr, 0);
@@ -866,6 +863,7 @@ if (link != g_last_link_instance) {
 clear_all_active_clones();
 g_last_link_instance = link;
 }
+poll_darklnk_archive_loading();
 bool pressed_now = is_summon_button_pressed();
 if (pressed_now && !g_summon_btn_was_pressed) {
 spawn_real_clone_actor(link);
@@ -875,6 +873,11 @@ return MOD_OK;
 }
 MOD_EXPORT ModResult mod_shutdown(ModError*) {
 clear_all_active_clones();
+if (g_arc_set_called) {
+dComIfG_deleteObjectResMain("DarkLnk");
+g_arc_set_called = false;
+g_arc_parsed = false;
+}
 if (svc_actor && g_clone_actor_handle != 0) {
 svc_actor->unregister_actor(mod_ctx, g_clone_actor_handle);
 g_clone_actor_handle = 0;
