@@ -21,23 +21,11 @@
 
 #include <dolphin/gx.h>
 
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#endif
-
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-
-#include "darklnk_embedded.h"
 
 DEFINE_MOD();
 
@@ -115,7 +103,6 @@ static bool g_summon_btn_was_pressed = false;
 static CloneBatchDrawPacket g_batch_packet;
 static int g_batch_drawn_tick = -1;
 
-static JKRArchive* g_darklnk_arc = nullptr;
 static J3DModelData* g_loaded_model_datas[8] = {nullptr};
 static int g_loaded_model_count = 0;
 static int g_loaded_body_idx = -1;
@@ -189,76 +176,6 @@ static float resolve_ground_height(const cXyz& pos, float fallback_y) {
     return fallback_y;
 }
 
-// Etapa 1 & 2: Descompactacao Yaz0 segura com verificacao de limites e assinatura RARC
-static u8* decompress_yaz0_to_system_heap(const u8* src, size_t src_size, size_t* out_size) {
-    if (!src || src_size < 16) return nullptr;
-    JKRHeap* sys_heap = JKRGetSystemHeap();
-    if (!sys_heap) sys_heap = JKRGetCurrentHeap();
-    if (!sys_heap) return nullptr;
-
-    if (src[0] == 'Y' && src[1] == 'a' && src[2] == 'z' && src[3] == '0') {
-        u32 uncompressed_size = ((u32)src[4] << 24) | ((u32)src[5] << 16) | ((u32)src[6] << 8) | (u32)src[7];
-        if (uncompressed_size < 32 || uncompressed_size > 16 * 1024 * 1024) return nullptr;
-
-        u8* dst = (u8*)JKRHeap::alloc(uncompressed_size, 32, sys_heap);
-        if (!dst) return nullptr;
-
-        size_t src_pos = 16;
-        size_t dst_pos = 0;
-        u32 valid_bit_count = 0;
-        u8 curr_code_byte = 0;
-
-        while (dst_pos < uncompressed_size && src_pos < src_size) {
-            if (valid_bit_count == 0) {
-                curr_code_byte = src[src_pos++];
-                valid_bit_count = 8;
-            }
-            if ((curr_code_byte & 0x80) != 0) {
-                dst[dst_pos++] = src[src_pos++];
-            } else {
-                if (src_pos + 1 >= src_size) break;
-                u8 byte1 = src[src_pos++];
-                u8 byte2 = src[src_pos++];
-                u32 dist = (((u32)(byte1 & 0x0F)) << 8) | (u32)byte2;
-                if (dist + 1 > dst_pos) {
-                    JKRHeap::free(dst, sys_heap);
-                    return nullptr;
-                }
-                size_t copy_src = dst_pos - (dist + 1);
-                u32 num_bytes = (u32)(byte1 >> 4);
-                if (num_bytes == 0) {
-                    if (src_pos >= src_size) break;
-                    num_bytes = (u32)src[src_pos++] + 0x12;
-                } else {
-                    num_bytes += 2;
-                }
-                for (u32 i = 0; i < num_bytes && dst_pos < uncompressed_size; ++i) {
-                    dst[dst_pos++] = dst[copy_src++];
-                }
-            }
-            curr_code_byte <<= 1;
-            valid_bit_count--;
-        }
-
-        if (dst_pos < 32 || dst[0] != 'R' || dst[1] != 'A' || dst[2] != 'R' || dst[3] != 'C') {
-            JKRHeap::free(dst, sys_heap);
-            return nullptr;
-        }
-        *out_size = uncompressed_size;
-        return dst;
-    }
-
-    if (src[0] == 'R' && src[1] == 'A' && src[2] == 'R' && src[3] == 'C') {
-        u8* copy = (u8*)JKRHeap::alloc(src_size, 32, sys_heap);
-        if (!copy) return nullptr;
-        std::memcpy(copy, src, src_size);
-        *out_size = src_size;
-        return copy;
-    }
-
-    return nullptr;
-}
-// Etapa 1: Usa dRes_info_c::loadResource / dComIfG_setObjectRes oficial do Dusklight/Aurora
 static void ensure_darklnk_archive_loaded() {
     if (g_arc_init_attempted) return;
     g_arc_init_attempted = true;
@@ -267,51 +184,43 @@ static void ensure_darklnk_archive_loaded() {
     if (!sys_heap) sys_heap = JKRGetCurrentHeap();
     if (!sys_heap) return;
 
-    size_t rarc_size = 0;
-    u8* rarc_buffer = decompress_yaz0_to_system_heap(g_darklnk_arc_data, g_darklnk_arc_size, &rarc_size);
-    if (!rarc_buffer || rarc_size < 32) {
-        return;
-    }
-
-    g_darklnk_arc = JKRArchive::mount(rarc_buffer, sys_heap, JKRArchive::MOUNT_DIRECTION_HEAD);
-    if (!g_darklnk_arc) {
-        return;
-    }
-
-    // Registra o archive diretamente no dRes_control_c oficial do jogo para que
-    // o Aurora traduza as texturas e Display Lists de GC para PC sem crash!
     dRes_info_c* res_info = dComIfG_getObjectResInfo("DarkLnk");
     if (!res_info) {
-        // Procura um slot livre na tabela mObjectInfo do dRes_control_c
         dRes_info_c* obj_table = g_dComIfG_gameInfo.mResControl.mObjectInfo;
-        for (int s = 0; s < 128; ++s) {
-            if (obj_table[s].getCount() == 0 && obj_table[s].getArchive() == nullptr) {
-                if (obj_table[s].set("DarkLnk", g_darklnk_arc, 0, sys_heap)) {
-                    res_info = &obj_table[s];
+        const char* paths[] = {"/res/Object/", "res/Object/", "/Object/"};
+        for (const char* p : paths) {
+            for (int s = 0; s < 128; ++s) {
+                if (obj_table[s].getCount() == 0 && obj_table[s].getArchive() == nullptr) {
+                    if (obj_table[s].set("DarkLnk", p, 0, sys_heap)) {
+                        int load_st = obj_table[s].loadResource();
+                        if (load_st >= 0 && obj_table[s].getArchive() != nullptr) {
+                            res_info = &obj_table[s];
+                        } else {
+                            obj_table[s].deleteArchiveRes();
+                        }
+                    }
+                    break;
                 }
-                break;
             }
+            if (res_info) break;
         }
     }
 
-    if (!res_info) {
+    if (!res_info || !res_info->getArchive()) {
         return;
     }
 
+    JKRArchive* arc = res_info->getArchive();
     u16 max_joints = 0;
-    u32 file_count = g_darklnk_arc->getCountFile();
-    if (file_count > 32) file_count = 32;
+    for (u16 idx = 0; idx < 16 && g_loaded_model_count < 8; ++idx) {
+        void* raw_ptr = arc->getIdxResource(idx);
+        if (!raw_ptr) continue;
 
-    for (u16 idx = 0; idx < file_count && g_loaded_model_count < 8; ++idx) {
+        const u8* hdr = (const u8*)raw_ptr;
+        if (hdr[0] != 'J' || hdr[1] != '3' || hdr[2] != 'D' || hdr[3] != '2') continue;
+
         void* res_ptr = dComIfG_getObjectRes("DarkLnk", idx);
         if (!res_ptr) continue;
-
-        // Verifica se o recurso ja foi convertido para J3DModelData valido
-        void* raw_ptr = g_darklnk_arc->getIdxResource(idx);
-        if (raw_ptr) {
-            const u8* hdr = (const u8*)raw_ptr;
-            if (hdr[0] != 'J' || hdr[1] != '3' || hdr[2] != 'D' || hdr[3] != '2') continue;
-        }
 
         J3DModelData* md = (J3DModelData*)res_ptr;
         u16 jnum = md->getJointNum();
@@ -465,6 +374,7 @@ void CloneBatchDrawPacket::draw() {
     j3dSys.reinitGX();
     GXSetNumIndStages(0);
 }
+
 static int clone_create_heap(fopAc_ac_c* actor_ptr) {
     DarkCloneActor* self = (DarkCloneActor*)actor_ptr;
     self->body_model = nullptr;
@@ -970,4 +880,5 @@ svc_actor->unregister_actor(mod_ctx, g_clone_actor_handle);
 g_clone_actor_handle = 0;
 }
 return MOD_OK;
+}
 }
