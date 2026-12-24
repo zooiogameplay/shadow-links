@@ -458,25 +458,25 @@ g_has_captured_sheathe_pose = true;
     if (!self->skel_model && !self->body_model) return 0;
 
     J3DModelData* head_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/head.bmd", "head.bmd", "bmdv/head.bmd");
-    if (head_md) self->head_model = mDoExt_J3DModel__create(head_md, 0x0, 0x11000084);
+    if (head_md) self->head_model = mDoExt_J3DModel__create(head_md, 0x80000, 0x11000084);
 
     J3DModelData* face_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/face.bmd", "face.bmd", "bmdv/face.bmd");
-    if (face_md) self->face_model = mDoExt_J3DModel__create(face_md, 0x0, 0x11000084);
+    if (face_md) self->face_model = mDoExt_J3DModel__create(face_md, 0x80000, 0x11000084);
 
     J3DModelData* hands_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/hands.bmd", "hands.bmd", "bmdv/hands.bmd");
-    if (hands_md) self->hands_model = mDoExt_J3DModel__create(hands_md, 0x0, 0x11000084);
+    if (hands_md) self->hands_model = mDoExt_J3DModel__create(hands_md, 0x80000, 0x11000084);
 
     J3DModelData* sw_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/al_swm.bmd", "bmwe/al_swm.bmd", "al_swm.bmd");
     if (!sw_md) sw_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/al_sw.bmd", "bmwe/al_sw.bmd", "al_sw.bmd");
-    if (sw_md) self->sword_model = mDoExt_J3DModel__create(sw_md, 0x0, 0x11000084);
+    if (sw_md) self->sword_model = mDoExt_J3DModel__create(sw_md, 0x80000, 0x11000084);
 
     J3DModelData* shd_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/al_sha.bmd", "bmwe/al_sha.bmd", "al_sha.bmd");
     if (!shd_md) shd_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/al_shb.bmd", "bmwe/al_shb.bmd", "al_shb.bmd");
-    if (shd_md) self->shield_model = mDoExt_J3DModel__create(shd_md, 0x0, 0x11000084);
+    if (shd_md) self->shield_model = mDoExt_J3DModel__create(shd_md, 0x80000, 0x11000084);
 
     J3DModelData* sheath_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/al_podm.bmd", "bmwe/al_podm.bmd", "al_podm.bmd");
     if (!sheath_md) sheath_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/al_pod.bmd", "bmwe/al_pod.bmd", "al_pod.bmd");
-    if (sheath_md) self->sheath_model = mDoExt_J3DModel__create(sheath_md, 0x0, 0x11000084);
+    if (sheath_md) self->sheath_model = mDoExt_J3DModel__create(sheath_md, 0x80000, 0x11000084);
 
     resolve_clone_skeleton_joints(self);
     init_clone_bck_animations(self);
@@ -546,9 +546,11 @@ static int clone_actor_create(void* ptr) {
     self->tg_sph.Set(s_tg_sph_src);
     self->tg_sph.SetStts(&self->cc_stts);
 
-    fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e | fopAcStts_NOEXEC_e | fopAcStts_NODRAW_e);
-    fopAcM_setCullSizeBox(self, -8000.0f, -3000.0f, -8000.0f, 8000.0f, 6000.0f, 8000.0f);
-    fopAcM_setCullSizeFar(self, 100000.0f);
+    // Desabilita completamente a mira (Z/L-Targeting) nos clones para nao atrapalhar o jogador na luta
+    self->attention_info.flags = 0;
+    fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
+    fopAcM_setCullSizeBox(self, -5000.0f, -2000.0f, -5000.0f, 5000.0f, 5000.0f, 5000.0f);
+    fopAcM_setCullSizeFar(self, 50000.0f);
 
     if (!g_global_arc_loaded) {
         int res_state = dComIfG_resLoad(&g_global_res_phase, CUSTOM_ARC_NAME);
@@ -558,7 +560,7 @@ static int clone_actor_create(void* ptr) {
     }
 
     if (g_global_arc_loaded) {
-        if (fopAcM_entrySolidHeap(self, clone_create_heap, 0x0)) {
+        if (fopAcM_entrySolidHeap(self, clone_create_heap, 0x60000)) {
             self->models_initialized = (self->skel_model != nullptr || self->body_model != nullptr);
         }
     }
@@ -691,10 +693,10 @@ static void process_clone_incoming_hits(DarkCloneActor* self, daAlink_c* local_l
         return;
     }
 
-    fopAc_ac_c* hit_owner = attacker ? attacker : (hit_obj ? hit_obj->GetAc() : nullptr);
-    if (!hit_owner || hit_owner == local_link || is_actor_one_of_our_clones(hit_owner)) {
-        return;
-    }if (self->hurt_cooldown > 0 || self->knockdown_timer > 0 || self->getup_timer > 0) return;
+    fopAc_ac_c* hit_owner = attacker ? attacker : (hit_obj ? hit_obj->GetAc() : nullptr);if (!hit_owner || hit_owner == local_link || is_actor_one_of_our_clones(hit_owner)) {
+return;
+}
+if (self->hurt_cooldown > 0 || self->knockdown_timer > 0 || self->getup_timer > 0) return;
 s16 hit_dir = cM_atan2s(self->current.pos.x - hit_owner->current.pos.x, self->current.pos.z - hit_owner->current.pos.z);
 s16 angle_diff = (s16)(hit_dir - self->shape_angle.y);
 bool from_back = (std::abs((int)angle_diff) < 0x4000);
@@ -742,9 +744,11 @@ g_clone_ids[self->slot_index] = 0;
 fopAcM_delete(self);
 return 1;
 }
-fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e | fopAcStts_NOEXEC_e | fopAcStts_NODRAW_e);
+// Impede que a mira (Z/L) trave no clone em qualquer momento da luta
+self->attention_info.flags = 0;
+fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
 if (!self->models_initialized && g_global_arc_loaded) {
-if (fopAcM_entrySolidHeap(self, clone_create_heap, 0x0)) {
+if (fopAcM_entrySolidHeap(self, clone_create_heap, 0x60000)) {
 self->models_initialized = (self->skel_model != nullptr || self->body_model != nullptr);
 }
 }
@@ -1057,7 +1061,6 @@ return 1;
 }
 static int clone_actor_draw(void* ptr) {
 DarkCloneActor* self = (DarkCloneActor*)ptr;
-fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_NOEXEC_e | fopAcStts_NODRAW_e);
 J3DModel* master = self->skel_model ? self->skel_model : self->body_model;
 if (!master || !master->getModelData()) return 1;
 g_env_light.settingTevStruct(16, &self->current.pos, &self->tevStr);
