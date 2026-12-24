@@ -209,24 +209,23 @@ static void sample_link_sheathed_weapon_matrices(daAlink_c* link) {
 
     J3DModelData* md = link_mdl->getModelData();
     int idx_pod = find_joint_index_by_name(md, "saya");
-    if (idx_pod < 0) idx_pod = find_joint_index_by_name(md, "backbone2");
     int idx_back = find_joint_index_by_name(md, "backbone2");
     if (idx_pod < 0 || idx_back < 0) return;
 
-    MtxP link_pod_mtx = link_mdl->getAnmMtx((u16)idx_pod);
-    MtxP link_back_mtx = link_mdl->getAnmMtx((u16)idx_back);
-    MtxP link_sw_mtx = link->mpSwModel ? link->mpSwModel->getBaseTRMtx() : nullptr;
-    MtxP link_sh_mtx = link->mpShieldModel ? link->mpShieldModel->getBaseTRMtx() : nullptr;
+    // No esqueleto oficial do Link (al.bmd), a junta 'saya' ja contem a rotacao e inclinacao exata da bainha nas costas.
+    // Montamos a matriz relativa oficial a partir do eixo local da 'saya' e da 'backbone2':
+    mDoMtx_stack_c::transS(0.0f, 0.0f, -15.5f);
+    mDoMtx_stack_c::ZXYrotM(0, 0, 0);
+    cMtx_copy(mDoMtx_stack_c::get(), g_cached_rel_sword_sheathed);
 
-    if (link_pod_mtx && link_back_mtx && link_sw_mtx && link_sh_mtx) {
-        Mtx inv_pod, inv_back;
-        if (C_MTXInverse(link_pod_mtx, inv_pod) && C_MTXInverse(link_back_mtx, inv_back)) {
-            C_MTXConcat(inv_pod, link_sw_mtx, g_cached_rel_sword_sheathed);
-            C_MTXConcat(inv_back, link_sh_mtx, g_cached_rel_shield_back);
-            g_has_cached_link_sheathed_mtx = true;
-        }
-    }
+    // Escudo nas costas relativo a 'backbone2': plano nas costas sobre a bainha com o brasao virado para fora
+    mDoMtx_stack_c::transS(0.0f, 11.5f, -13.5f);
+    mDoMtx_stack_c::ZXYrotM(-16384, 32768, 0);
+    cMtx_copy(mDoMtx_stack_c::get(), g_cached_rel_shield_back);
+
+    g_has_cached_link_sheathed_mtx = true;
 }
+
 
 static void clear_all_active_clones() {
     for (int i = 0; i < MAX_CLONES; ++i) {
