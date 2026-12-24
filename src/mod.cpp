@@ -292,7 +292,7 @@ static void resolve_clone_skeleton_joints(DarkCloneActor* self) {
         self->jnt_shield_back = (u16)idx_shd_back;
         self->has_dedicated_shield_back = true;
     } else {
-        self->jnt_shield_back = self->jnt_pod;
+        self->jnt_shield_back = self->jnt_back;
     }
 }
 
@@ -334,7 +334,7 @@ self->bck_ready = false;
 for (int i = 0; i < ANIM_COUNT; ++i) self->cached_bcks[i] = nullptr;
 self->cached_bcks[ANIM_IDLE_ARMED]      = get_rarc_bck_direct("waits.bck", "waitst.bck");
 self->cached_bcks[ANIM_IDLE_UNARMED]    = get_rarc_bck_direct("waitb.bck", "waitf.bck", "waitd.bck");
-self->cached_bcks[ANIM_WALK_UNARMED]    = get_rarc_bck_direct("dashb.bck", "walks.bck", "dasha.bck");
+self->cached_bcks[ANIM_WALK_UNARMED]    = get_rarc_bck_direct("walks.bck", "dasha.bck", "dashb.bck");
 self->cached_bcks[ANIM_WALK_ARMED]      = get_rarc_bck_direct("walks.bck", "dashs.bck");
 self->cached_bcks[ANIM_RUN_ARMED]       = get_rarc_bck_direct("dashs.bck", "walks.bck");
 self->cached_bcks[ANIM_RUN_UNARMED]     = get_rarc_bck_direct("dasha.bck", "dashb.bck", "walks.bck");
@@ -854,7 +854,8 @@ set_clone_anim_state(self, self->weapons_drawn ? ANIM_RUN_ARMED : ANIM_RUN_UNARM
 }
 } else {
 set_clone_anim_state(self, self->weapons_drawn ? ANIM_IDLE_ARMED : ANIM_IDLE_UNARMED, 1.0f, J3DFrameCtrl::EMode_LOOP);
-}self->bck_anm.play();
+}
+self->bck_anm.play();
 } else {
 if (self->attack_timer <= 12) self->playing_attack_anim = false;
 if (self->equip_transition_timer == 0) self->playing_equip_anim = false;
@@ -913,10 +914,10 @@ static int clone_actor_draw(void* ptr) {
 DarkCloneActor* self = (DarkCloneActor*)ptr;
 J3DModel* master = self->skel_model ? self->skel_model : self->body_model;
 if (!master || !master->getModelData()) return 1;
-g_env_light.settingTevStruct(16, &self->current.pos, &self->tevStr);
-u16 master_jnum = master->getModelData()->getJointNum();
+g_env_light.settingTevStruct(16, &self->current.pos, &self->tevStr);u16 master_jnum = master->getModelData()->getJointNum();
 MtxP head_mtx = (self->jnt_head < master_jnum) ? master->getAnmMtx(self->jnt_head) : nullptr;
 MtxP pod_mtx  = (self->jnt_pod < master_jnum) ? master->getAnmMtx(self->jnt_pod) : nullptr;
+MtxP back_mtx = (self->jnt_back < master_jnum) ? master->getAnmMtx(self->jnt_back) : nullptr;
 MtxP wl_mtx   = (self->jnt_weapon_l < master_jnum) ? master->getAnmMtx(self->jnt_weapon_l) : nullptr;
 MtxP shd_mtx  = (self->jnt_shield_arm < master_jnum) ? master->getAnmMtx(self->jnt_shield_arm) : nullptr;
 g_env_light.setLightTevColorType_MAJI(master, &self->tevStr);
@@ -952,7 +953,8 @@ mDoMtx_stack_c::ZXYrotM(0, -16384, -22500);
 self->sheath_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->sheath_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sheath_model, &w_tev);
-mDoExt_modelEntryDL(self->sheath_model);
+mDoExt_modelEntryDL(self
+->sheath_model);
 }
 bool show_in_hand = self->weapons_drawn;
 if (self->playing_equip_anim && self->equip_transition_timer > 12) {
@@ -983,28 +985,25 @@ g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
 mDoExt_modelEntryDL(self->shield_model);
 }
 } else {
-// Espada guardada exatamente na mesma matriz e orientacao da bainha ('saya')
+// Espada encaixada dentro da bainha com o guarda-mao encostado na boca da bainha
 if (self->sword_model && pod_mtx) {
 mDoMtx_stack_c::copy(pod_mtx);
 if (!self->has_dedicated_pod) {
 mDoMtx_stack_c::transM(6.0f, 18.0f, -11.0f);
 mDoMtx_stack_c::ZXYrotM(0, -16384, -22500);
+} else {
+mDoMtx_stack_c::transM(0.0f, 0.0f, -14.0f);
 }
 self->sword_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->sword_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
 mDoExt_modelEntryDL(self->sword_model);
 }
-// Escudo guardado nas costas sobre a bainha: girado 90 graus anti-horario (+16384 em Z) e com o brasao virado para fora (-16384 em X)
-if (self->shield_model && pod_mtx) {
-mDoMtx_stack_c::copy(pod_mtx);
-if (!self->has_dedicated_pod) {
-mDoMtx_stack_c::transM(0.0f, 10.0f, -14.0f);
-mDoMtx_stack_c::ZXYrotM(-16384, 0, 16384);
-} else {
-mDoMtx_stack_c::transM(0.0f, 8.0f, -8.0f);
-mDoMtx_stack_c::ZXYrotM(-16384, 0, 16384);
-}
+// Escudo colado plano nas costas sobre a bainha (backbone2 com brasao para fora)
+if (self->shield_model && back_mtx) {
+mDoMtx_stack_c::copy(back_mtx);
+mDoMtx_stack_c::transM(0.0f, 11.0f, -13.0f);
+mDoMtx_stack_c::ZXYrotM(0, 32768, 0);
 self->shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->shield_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
