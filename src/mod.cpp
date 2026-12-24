@@ -47,9 +47,13 @@ static constexpr int CLONE_ATTACK_COOLDOWN = 52;
 static constexpr int CLONE_ROLL_DURATION = 28;
 static constexpr int CLONE_GUARD_DURATION = 30;
 
-static Mtx g_cached_rel_sword_sheathed;
-static Mtx g_cached_rel_shield_back;
-static bool g_has_cached_link_sheathed_mtx = false;
+// Posicao e rotacao oficiais da espada na bainha (saya) e do escudo colado nas costas (backbone2)
+// Tambem ajustaveis ao vivo segurando L (espada) ou R (escudo) + D-Pad / C-Stick / X / Y / A / B
+static float g_sw_tx = 0.0f, g_sw_ty = 0.0f, g_sw_tz = 0.0f;
+static s16   g_sw_rx = 0,    g_sw_ry = 0,    g_sw_rz = 0;
+
+static float g_sh_tx = -1.5f, g_sh_ty = 12.0f, g_sh_tz = -11.0f;
+static s16   g_sh_rx = 16384, g_sh_ry = 0,     g_sh_rz = 32768;
 
 enum CloneMoveType {
     MOVE_BASIC_SLASH = 0,
@@ -184,6 +188,39 @@ static const dCcD_SrcSph s_tg_sph_src = {
     }
 };
 
+static void update_live_weapon_adjuster() {
+    u32 hold = mDoCPd_c::getHold(0);
+    float sub_x = mDoCPd_c::getSubStickX(0);
+    float sub_y = mDoCPd_c::getSubStickY(0);
+
+    bool mod_l = (hold & PAD_TRIGGER_L) != 0;
+    bool mod_r = (hold & PAD_TRIGGER_R) != 0;
+
+    if (mod_l && !mod_r) {
+        if (hold & PAD_BUTTON_LEFT)  g_sw_tx -= 0.4f;
+        if (hold & PAD_BUTTON_RIGHT) g_sw_tx += 0.4f;
+        if (hold & PAD_BUTTON_UP)    g_sw_ty += 0.4f;
+        if (hold & PAD_BUTTON_DOWN)  g_sw_ty -= 0.4f;
+        if (hold & PAD_BUTTON_X)     g_sw_tz += 0.4f;
+        if (hold & PAD_BUTTON_Y)     g_sw_tz -= 0.4f;
+        if (std::abs(sub_x) > 0.25f) g_sw_ry += (s16)(sub_x * 350.0f);
+        if (std::abs(sub_y) > 0.25f) g_sw_rx += (s16)(sub_y * 350.0f);
+        if (hold & PAD_BUTTON_A)     g_sw_rz += 350;
+        if (hold & PAD_BUTTON_B)     g_sw_rz -= 350;
+    } else if (mod_r && !mod_l) {
+        if (hold & PAD_BUTTON_LEFT)  g_sh_tx -= 0.4f;
+        if (hold & PAD_BUTTON_RIGHT) g_sh_tx += 0.4f;
+        if (hold & PAD_BUTTON_UP)    g_sh_ty += 0.4f;
+        if (hold & PAD_BUTTON_DOWN)  g_sh_ty -= 0.4f;
+        if (hold & PAD_BUTTON_X)     g_sh_tz += 0.4f;
+        if (hold & PAD_BUTTON_Y)     g_sh_tz -= 0.4f;
+        if (std::abs(sub_x) > 0.25f) g_sh_ry += (s16)(sub_x * 350.0f);
+        if (std::abs(sub_y) > 0.25f) g_sh_rx += (s16)(sub_y * 350.0f);
+        if (hold & PAD_BUTTON_A)     g_sh_rz += 350;
+        if (hold & PAD_BUTTON_B)     g_sh_rz -= 350;
+    }
+}
+
 static int find_joint_index_by_name(J3DModelData* md, const char* target_name) {
     if (!md || !target_name) return -1;
     JUTNameTab* jnt_names = md->getJointName();
@@ -197,35 +234,6 @@ static int find_joint_index_by_name(J3DModelData* md, const char* target_name) {
     }
     return -1;
 }
-
-static void sample_link_sheathed_weapon_matrices(daAlink_c* link) {
-    if (!link || g_has_cached_link_sheathed_mtx) return;
-    if (link->mEquipItem == dItemNo_SWORD_e || link->mEquipItem == dItemNo_MASTER_SWORD_e || link->mEquipItem == dItemNo_LIGHT_SWORD_e) {
-        return;
-    }
-
-    J3DModel* link_mdl = link->mpLinkModel;
-    if (!link_mdl || !link_mdl->getModelData()) return;
-
-    J3DModelData* md = link_mdl->getModelData();
-    int idx_pod = find_joint_index_by_name(md, "saya");
-    int idx_back = find_joint_index_by_name(md, "backbone2");
-    if (idx_pod < 0 || idx_back < 0) return;
-
-    // No esqueleto oficial do Link (al.bmd), a junta 'saya' ja contem a rotacao e inclinacao exata da bainha nas costas.
-    // Montamos a matriz relativa oficial a partir do eixo local da 'saya' e da 'backbone2':
-    mDoMtx_stack_c::transS(0.0f, 0.0f, -15.5f);
-    mDoMtx_stack_c::ZXYrotM(0, 0, 0);
-    cMtx_copy(mDoMtx_stack_c::get(), g_cached_rel_sword_sheathed);
-
-    // Escudo nas costas relativo a 'backbone2': plano nas costas sobre a bainha com o brasao virado para fora
-    mDoMtx_stack_c::transS(0.0f, 11.5f, -13.5f);
-    mDoMtx_stack_c::ZXYrotM(-16384, 32768, 0);
-    cMtx_copy(mDoMtx_stack_c::get(), g_cached_rel_shield_back);
-
-    g_has_cached_link_sheathed_mtx = true;
-}
-
 
 static void clear_all_active_clones() {
     for (int i = 0; i < MAX_CLONES; ++i) {
@@ -311,15 +319,14 @@ static void resolve_clone_skeleton_joints(DarkCloneActor* self) {
     int idx_shd_arm = find_joint_index_by_name(md, "shield");
     if (idx_shd_arm < 0) idx_shd_arm = find_joint_index_by_name(md, "weaponR");
     if (idx_shd_arm >= 0 && idx_shd_arm < jnum) {
-        self->jnt_shield_arm = (u16)idx_shd_arm;
-        self->has_dedicated_shield_arm = true;
-    } else {
-        int idx_ar2 = find_joint_index_by_name(md, "armR2");
-        if (idx_ar2 < 0) idx_ar2 = find_joint_index_by_name(md, "handR");
-        if (idx_ar2 >= 0 && idx_ar2 < jnum) self->jnt_shield_arm = (u16)idx_ar2;
-    }
-
-    int idx_shd_back = find_joint_index_by_name(md, "back");
+self->jnt_shield_arm = (u16)idx_shd_arm;
+self->has_dedicated_shield_arm = true;
+} else {
+int idx_ar2 = find_joint_index_by_name(md, "armR2");
+if (idx_ar2 < 0) idx_ar2 = find_joint_index_by_name(md, "handR");
+if (idx_ar2 >= 0 && idx_ar2 < jnum) self->jnt_shield_arm = (u16)idx_ar2;
+}
+int idx_shd_back = find_joint_index_by_name(md, "back");
 if (idx_shd_back < 0) idx_shd_back = find_joint_index_by_name(md, "shieldBack");
 if (idx_shd_back >= 0 && idx_shd_back < jnum) {
 self->jnt_shield_back = (u16)idx_shd_back;
@@ -365,10 +372,10 @@ self->bck_ready = false;
 for (int i = 0; i < ANIM_COUNT; ++i) self->cached_bcks[i] = nullptr;
 self->cached_bcks[ANIM_IDLE_ARMED]      = get_rarc_bck_direct("waits.bck", "waitst.bck");
 self->cached_bcks[ANIM_IDLE_UNARMED]    = get_rarc_bck_direct("waitb.bck", "waitf.bck", "waitd.bck");
-self->cached_bcks[ANIM_WALK_UNARMED]    = get_rarc_bck_direct("walks.bck", "dasha.bck", "dashb.bck");
+self->cached_bcks[ANIM_WALK_UNARMED]    = get_rarc_bck_direct("walks.bck", "dashb.bck");
 self->cached_bcks[ANIM_WALK_ARMED]      = get_rarc_bck_direct("walks.bck", "dashs.bck");
-self->cached_bcks[ANIM_RUN_ARMED]       = get_rarc_bck_direct("dashs.bck", "walks.bck");
-self->cached_bcks[ANIM_RUN_UNARMED]     = get_rarc_bck_direct("dasha.bck", "dashb.bck", "walks.bck");
+self->cached_bcks[ANIM_RUN_ARMED]       = get_rarc_bck_direct("dashs.bck", "dashb.bck", "walks.bck");
+self->cached_bcks[ANIM_RUN_UNARMED]     = get_rarc_bck_direct("dashb.bck", "dashs.bck", "walks.bck");
 self->cached_bcks[ANIM_ROLL]            = get_rarc_bck_direct("rollf.bck", "rollfgood.bck");
 self->cached_bcks[ANIM_GUARD]           = get_rarc_bck_direct("at.bck", "atb.bck");
 self->cached_bcks[ANIM_GUARD_HIT]       = get_rarc_bck_direct("atdefs.bck", "atdefl.bck", "atdefr.bck");
@@ -434,26 +441,27 @@ self->bck_anm.setPlaySpeed(final_speed);
     self->sheath_model = nullptr;
     self->bck_ready = false;
 
+    // 0x0 aloca matrizes independentes por clone para todos os 7 aparecerem juntos
     J3DModelData* skel_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/al.bmd", "bmdv/al.bmd", "al.bmd");
     if (skel_md) {
-        self->skel_model = mDoExt_J3DModel__create(skel_md, 0x80000, 0x11000084);
+        self->skel_model = mDoExt_J3DModel__create(skel_md, 0x0, 0x11000084);
     }
 
     J3DModelData* body_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/body.bmd", "body.bmd", "bmdv/body.bmd");
     if (body_md && body_md != skel_md) {
-        self->body_model = mDoExt_J3DModel__create(body_md, 0x80000, 0x11000084);
+        self->body_model = mDoExt_J3DModel__create(body_md, 0x0, 0x11000084);
     }
 
     if (!self->skel_model && !self->body_model) return 0;
 
     J3DModelData* head_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/head.bmd", "head.bmd", "bmdv/head.bmd");
-    if (head_md) self->head_model = mDoExt_J3DModel__create(head_md, 0x80000, 0x11000084);
+    if (head_md) self->head_model = mDoExt_J3DModel__create(head_md, 0x0, 0x11000084);
 
     J3DModelData* face_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/face.bmd", "face.bmd", "bmdv/face.bmd");
-    if (face_md) self->face_model = mDoExt_J3DModel__create(face_md, 0x80000, 0x11000084);
+    if (face_md) self->face_model = mDoExt_J3DModel__create(face_md, 0x0, 0x11000084);
 
     J3DModelData* hands_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/hands.bmd", "hands.bmd", "bmdv/hands.bmd");
-    if (hands_md) self->hands_model = mDoExt_J3DModel__create(hands_md, 0x80000, 0x11000084);
+    if (hands_md) self->hands_model = mDoExt_J3DModel__create(hands_md, 0x0, 0x11000084);
 
     J3DModelData* sw_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/al_swm.bmd", "bmwe/al_swm.bmd", "al_swm.bmd");
     if (!sw_md) sw_md = find_bmd_in_arc(CUSTOM_ARC_NAME, "bmdr/al_sw.bmd", "bmwe/al_sw.bmd", "al_sw.bmd");
@@ -583,6 +591,8 @@ static bool is_summon_button_pressed() {
     if (dComIfGp_event_runCheck() || dComIfGp_isPauseFlag()) {
         return false;
     }
+    u32 hold = mDoCPd_c::getHold(0);
+    if (hold & (PAD_TRIGGER_L | PAD_TRIGGER_R)) return false;
     u32 trig = mDoCPd_c::getTrig(0);
     return (trig & PAD_BUTTON_LEFT) != 0;
 }
@@ -683,11 +693,10 @@ static void process_clone_incoming_hits(DarkCloneActor* self, daAlink_c* local_l
     int incoming_dmg = 4;
     if (hit_obj && hit_obj->GetAtAtp() > 0) {
         incoming_dmg = hit_obj->GetAtAtp() * 2;
-    }
-
-    self->hp = std::max(0, self->hp - incoming_dmg);
-    self->attack_timer = 0;
-    self->playing_attack_anim = false;self->playing_equip_anim = false;
+    }self->hp = std::max(0, self->hp - incoming_dmg);
+self->attack_timer = 0;
+self->playing_attack_anim = false;
+self->playing_equip_anim = false;
 self->is_guarding = false;
 self->hit_from_back = from_back;
 self->knockback_yaw = hit_dir;
@@ -1001,8 +1010,7 @@ self->body_model->calc();
 }
 cXyz body_center{self->current.pos.x, self->current.pos.y + 70.0f, self->current.pos.z};
 self->tg_sph.SetC(body_center);
-dComIfG_Ccsp()->Set(&self->tg_sph
-);
+dComIfG_Ccsp()->Set(&self->tg_sph);
 if (self->playing_attack_anim && self->attack_timer > CLONE_ATTACK_COOLDOWN - 26) {
 cXyz sword_hit_pos{
 self->current.pos.x + cM_ssin(self->shape_angle.y) * 95.0f,
@@ -1057,6 +1065,7 @@ mDoExt_modelEntryDL(self->face_model);
 dKy_tevstr_c w_tev = self->tevStr;
 w_tev.AmbCol.r = 14; w_tev.AmbCol.g = 14; w_tev.AmbCol.b = 22;
 w_tev.TevColor.r = -80; w_tev.TevColor.g = -80; w_tev.TevColor.b = -65;
+// Bainha presa diretamente na junta nativa 'saya'
 if (self->sheath_model && pod_mtx) {
 mDoMtx_stack_c::copy(pod_mtx);
 if (!self->has_dedicated_pod) {
@@ -1073,6 +1082,7 @@ if (self->playing_equip_anim && self->equip_transition_timer > 12) {
 show_in_hand = !self->weapons_drawn;
 }
 if (show_in_hand) {
+// Espada na mao esquerda ('weaponL')
 if (self->sword_model && wl_mtx) {
 mDoMtx_stack_c::copy(wl_mtx);
 if (!self->has_dedicated_weapon_l) {
@@ -1083,6 +1093,7 @@ self->sword_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
 mDoExt_modelEntryDL(self->sword_model);
 }
+// Escudo no antebraco direito ('shield' / 'weaponR')
 if (self->shield_model && shd_mtx) {
 mDoMtx_stack_c::copy(shd_mtx);
 if (!self->has_dedicated_shield_arm) {
@@ -1095,36 +1106,31 @@ g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
 mDoExt_modelEntryDL(self->shield_model);
 }
 } else {
+// Espada guardada na mesma matriz da bainha ('saya'), alinhada por dentro com o guarda-mao na boca
 if (self->sword_model && pod_mtx) {
-if (g_has_cached_link_sheathed_mtx) {
-Mtx final_sw_mtx;
-C_MTXConcat(pod_mtx, g_cached_rel_sword_sheathed, final_sw_mtx);
-self->sword_model->setBaseTRMtx(final_sw_mtx);
-} else {
 mDoMtx_stack_c::copy(pod_mtx);
-self->sword_model->setBaseTRMtx(mDoMtx_stack_c::get());
+if (!self->has_dedicated_pod) {
+mDoMtx_stack_c::transM(6.0f, 18.0f, -11.0f);
+mDoMtx_stack_c::ZXYrotM(0, -16384, -22500);
 }
+mDoMtx_stack_c::transM(g_sw_tx, g_sw_ty, g_sw_tz);
+mDoMtx_stack_c::ZXYrotM(g_sw_rx, g_sw_ry, g_sw_rz);
+self->sword_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->sword_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
 mDoExt_modelEntryDL(self->sword_model);
 }
+// Escudo colado nas costas sobre a bainha ('backbone2' com brasao virado para fora)
 if (self->shield_model && back_mtx) {
-if (g_has_cached_link_sheathed_mtx) {
-Mtx final_sh_mtx;
-C_MTXConcat(back_mtx, g_cached_rel_shield_back, final_sh_mtx);
-self->shield_model->setBaseTRMtx(final_sh_mtx);
-} else {
 mDoMtx_stack_c::copy(back_mtx);
-mDoMtx_stack_c::transM(0.0f, 10.5f, -12.5f);
-mDoMtx_stack_c::ZXYrotM(-16384, 32768, 0);
+mDoMtx_stack_c::transM(g_sh_tx, g_sh_ty, g_sh_tz);
+mDoMtx_stack_c::ZXYrotM(g_sh_rx, g_sh_ry, g_sh_rz);
 self->shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
-}
 self->shield_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
 mDoExt_modelEntryDL(self->shield_model);
 }
 }
-j3dSys.reinitGX();
 return 1;
 }
 static void spawn_real_clone_actor(daAlink_c* link) {
@@ -1207,9 +1213,8 @@ g_global_arc_loaded = true;
 if (link != g_last_link_instance) {
 clear_all_active_clones();
 g_last_link_instance = link;
-g_has_cached_link_sheathed_mtx = false;
 }
-sample_link_sheathed_weapon_matrices(link);
+update_live_weapon_adjuster();
 bool pressed_now = is_summon_button_pressed();
 if (pressed_now && !g_summon_btn_was_pressed) {
 spawn_real_clone_actor(link);
