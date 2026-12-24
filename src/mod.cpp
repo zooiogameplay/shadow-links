@@ -47,7 +47,6 @@ static constexpr int CLONE_ATTACK_COOLDOWN = 52;
 static constexpr int CLONE_ROLL_DURATION = 28;
 static constexpr int CLONE_GUARD_DURATION = 30;
 
-// Matrizes relativas capturadas diretamente do frame final da animacao de guardar armas (putboth.bck)
 static Mtx g_sheathed_sw_rel_mtx;
 static Mtx g_sheathed_sh_rel_mtx;
 static bool g_has_captured_sheathe_pose = false;
@@ -163,13 +162,13 @@ static bool g_global_arc_loaded = false;
 
 static const dCcD_SrcSph s_at_sph_src = {
     {
-        {0x0, {{AT_TYPE_NORMAL_SWORD, 0x2, 0x1F}, {0x0, 0x0}, 0x0}},
+        {0x0, {{AT_TYPE_NORMAL_SWORD | AT_TYPE_UNK, 0x2, 0x1F}, {0x0, 0x0}, 0x0}},
         {dCcD_SE_SWORD, 0x0, 0x0, 0x0, 0x0},
         {dCcD_SE_NONE, 0x0, 0x0, 0x0, 0x0},
         {0x0},
     },
     {
-        {{0.0f, 0.0f, 0.0f}, 115.0f}
+        {{0.0f, 0.0f, 0.0f}, 125.0f}
     }
 };
 
@@ -181,7 +180,7 @@ static const dCcD_SrcSph s_tg_sph_src = {
         {0x0},
     },
     {
-        {{0.0f, 0.0f, 0.0f}, 45.0f}
+        {{0.0f, 0.0f, 0.0f}, 48.0f}
     }
 };
 
@@ -323,8 +322,8 @@ static J3DAnmTransform* get_rarc_bck_direct(const char* name_a, const char* name
         std::snprintf(buf_up, sizeof(buf_up), "BCK/%s", raw_names[n]);
         const char* candidates[3] = {raw_names[n], buf_low, buf_up};
         for (int c = 0; c < 3; ++c) {
-void* res = dComIfG_getObjectRes(CUSTOM_ARC_NAME, candidates[c]);
-if (res) {
+            void* res = dComIfG_getObjectRes(CUSTOM_ARC_NAME, candidates[c]);
+            if (res) {
 J3DAnmTransform* anm = (J3DAnmTransform*)res;
 if (anm->getFrameMax() > 0 && anm->getFrameMax() < 10000) {
 return anm;
@@ -361,7 +360,6 @@ self->cached_bcks[ANIM_KNOCKDOWN_FRONT] = get_rarc_bck_direct("damff.bck", "damf
 self->cached_bcks[ANIM_KNOCKDOWN_BACK]  = get_rarc_bck_direct("damfb.bck", "damb.bck");
 self->cached_bcks[ANIM_GETUP_FRONT]     = get_rarc_bck_direct("damffup.bck", "damfbup.bck");
 self->cached_bcks[ANIM_GETUP_BACK]      = get_rarc_bck_direct("damfbup.bck", "damffup.bck");
-// Animacoes reais de sacar e embainhar espada + escudo das costas
 self->cached_bcks[ANIM_DRAW_WEAPON]     = get_rarc_bck_direct("takeboth.bck", "takesw.bck", "take.bck");
 self->cached_bcks[ANIM_SHEATHE_WEAPON]  = get_rarc_bck_direct("putboth.bck", "putsw.bck", "takeboth.bck");
 J3DAnmTransform* fallback = nullptr;
@@ -398,7 +396,6 @@ float final_speed = play_reverse ? -std::abs(speed) : speed;
 self->bck_anm.setPlaySpeed(final_speed);
 }
 }
-// Pre-calcula no ultimo frame de putboth.bck a matriz exata onde a espada e o escudo encaixam nas costas!
 static void capture_sheathed_pose_from_putboth(DarkCloneActor* self) {
 if (g_has_captured_sheathe_pose || !self->bck_ready) return;
 J3DModel* master = self->skel_model ? self->skel_model : self->body_model;
@@ -549,13 +546,25 @@ static int clone_actor_create(void* ptr) {
     self->tg_sph.Set(s_tg_sph_src);
     self->tg_sph.SetStts(&self->cc_stts);
 
-    fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
-    fopAcM_setCullSizeBox(self, -5000.0f, -2000.0f, -5000.0f, 5000.0f, 5000.0f, 5000.0f);
-    fopAcM_setCullSizeFar(self, 50000.0f);
+    fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e | fopAcStts_NOEXEC_e | fopAcStts_NODRAW_e);
+    fopAcM_setCullSizeBox(self, -8000.0f, -3000.0f, -8000.0f, 8000.0f, 6000.0f, 8000.0f);
+    fopAcM_setCullSizeFar(self, 100000.0f);
+
+    if (!g_global_arc_loaded) {
+        int res_state = dComIfG_resLoad(&g_global_res_phase, CUSTOM_ARC_NAME);
+        if (res_state == cPhs_COMPLEATE_e) {
+            g_global_arc_loaded = true;
+        }
+    }
 
     if (g_global_arc_loaded) {
-        self->models_initialized = true;
-        fopAcM_entrySolidHeap(self, clone_create_heap, 0x160000);
+        if (fopAcM_entrySolidHeap(self, clone_create_heap, 0xC0000)) {
+            self->models_initialized = (self->skel_model != nullptr || self->body_model != nullptr);
+        }
+    }
+
+    if (!self->models_initialized) {
+        return cPhs_ERROR_e;
     }
 
     return cPhs_COMPLEATE_e;
@@ -630,10 +639,26 @@ static CloneMoveType choose_clone_technique(int unlocked_skills) {
     return MOVE_JUMP_STRIKE;
 }
 
-static bool is_remote_player_actor(fopAc_ac_c* actor, daAlink_c* local_link) {
+// Identifica jogadores remotos do Twilight Essentials / multiplayer no mapa
+static bool is_twilight_essentials_remote_player(fopAc_ac_c* actor, daAlink_c* local_link) {
     if (!actor || !local_link || actor == local_link) return false;
     if (is_actor_one_of_our_clones(actor)) return false;
-    return fopAcM_GetName(actor) == fopAcM_GetName(local_link);
+
+    // 1. Mesmo profile de jogador (daAlink_c)
+    if (fopAcM_GetName(actor) == fopAcM_GetName(local_link)) return true;
+
+    // 2. Atores de jogador remoto registrados pelo Twilight Essentials (fopAc_ACTOR_e com colisao/attention ativa ou nome de player)
+    if (fopAcM_GetGroup(actor) == fopAc_ACTOR_e && fopAcM_GetRoomNo(actor) == fopAcM_GetRoomNo(local_link)) {
+        // Verifica se possui flag de dano/alvo ou attention habilitada como personagem jogavel remoto
+        if (actor->attention_info.flags != 0 || actor->health > 0) {
+            // Filtra objetos estaticos/NPCs comuns: jogadores remotos tem velocidade/angulo dinamico e altura de personagem
+            float height_diff = std::abs(actor->eyePos.y - actor->current.pos.y);
+            if (height_diff > 60.0f && height_diff < 220.0f) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 static void* collect_targets_cb(void* actor_ptr, void* data) {
@@ -658,50 +683,42 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
         return nullptr;
     }
 
-    if (is_remote_player_actor(actor, local_link)) {
+    if (is_twilight_essentials_remote_player(actor, local_link)) {
         list->items[list->count++] = actor;
     }
     return nullptr;
 }
 
-static void process_clone_incoming_hits(DarkCloneActor* self, daAlink_c* local_link) {
-    if (!self->tg_sph.ChkTgHit()) return;
-
-    fopAc_ac_c* attacker = self->tg_sph.GetTgHitAc();
-    cCcD_Obj* hit_obj = self->tg_sph.GetTgHitObj();
-    self->tg_sph.ClrTgHit();
-
-    if (attacker == local_link || is_actor_one_of_our_clones(attacker)) {
-        return;
-    }
-
-    fopAc_ac_c* hit_owner = attacker ? attacker : (hit_obj ? hit_obj->GetAc() : nullptr);
-    if (!hit_owner || hit_owner == local_link || is_actor_one_of_our_clones(hit_owner)) {
-        return;
-    }
-
-    if (self->hurt_cooldown > 0 || self->knockdown_timer > 0 || self->getup_timer > 0) return;
-
-    s16 hit_dir = cM_atan2s(self->current.pos.x - hit_owner->current.pos.x, self->current.pos.z - hit_owner->current.pos.z);
-    s16 angle_diff = (s16)(hit_dir - self->shape_angle.y);
-    bool from_back = (std::abs((int)angle_diff) < 0x4000);
-
-    if (self->is_guarding && self->weapons_drawn && !from_back) {
-        self->hurt_cooldown = 14;
-        self->guard_hit_timer = 14;
-        self->knockback_speed = 9.0f;
-        self->knockback_yaw = hit_dir;
-        if (local_link) local_link->seStartSystem(Z2SE_HIT_SHIELD_ATTACK);
-        return;
-    }
-
-    int incoming_dmg = 4;
-    if (hit_obj && hit_obj->GetAtAtp() > 0) {
-        incoming_dmg = hit_obj->GetAtAtp() * 2;
-    }
-
-    self->hp = std::max(0, self->hp - incoming_dmg);
-    self->attack_timer = 0;self->playing_attack_anim = false;
+static void process_clone_incoming_hits(DarkCloneActor* self, daAlink_c* local_link) {if (!self->tg_sph.ChkTgHit()) return;
+fopAc_ac_c* attacker = self->tg_sph.GetTgHitAc();
+cCcD_Obj* hit_obj = self->tg_sph.GetTgHitObj();
+self->tg_sph.ClrTgHit();
+if (attacker == local_link || is_actor_one_of_our_clones(attacker)) {
+return;
+}
+fopAc_ac_c* hit_owner = attacker ? attacker : (hit_obj ? hit_obj->GetAc() : nullptr);
+if (!hit_owner || hit_owner == local_link || is_actor_one_of_our_clones(hit_owner)) {
+return;
+}
+if (self->hurt_cooldown > 0 || self->knockdown_timer > 0 || self->getup_timer > 0) return;
+s16 hit_dir = cM_atan2s(self->current.pos.x - hit_owner->current.pos.x, self->current.pos.z - hit_owner->current.pos.z);
+s16 angle_diff = (s16)(hit_dir - self->shape_angle.y);
+bool from_back = (std::abs((int)angle_diff) < 0x4000);
+if (self->is_guarding && self->weapons_drawn && !from_back) {
+self->hurt_cooldown = 14;
+self->guard_hit_timer = 14;
+self->knockback_speed = 9.0f;
+self->knockback_yaw = hit_dir;
+if (local_link) local_link->seStartSystem(Z2SE_HIT_SHIELD_ATTACK);
+return;
+}
+int incoming_dmg = 4;
+if (hit_obj && hit_obj->GetAtAtp() > 0) {
+incoming_dmg = hit_obj->GetAtAtp() * 2;
+}
+self->hp = std::max(0, self->hp - incoming_dmg);
+self->attack_timer = 0;
+self->playing_attack_anim = false;
 self->playing_equip_anim = false;
 self->is_guarding = false;
 self->hit_from_back = from_back;
@@ -731,10 +748,11 @@ g_clone_ids[self->slot_index] = 0;
 fopAcM_delete(self);
 return 1;
 }
-fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e);
+fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e | fopAcStts_NOEXEC_e | fopAcStts_NODRAW_e);
 if (!self->models_initialized && g_global_arc_loaded) {
-self->models_initialized = true;
-fopAcM_entrySolidHeap(self, clone_create_heap, 0x160000);
+if (fopAcM_entrySolidHeap(self, clone_create_heap, 0xC0000)) {
+self->models_initialized = (self->skel_model != nullptr || self->body_model != nullptr);
+}
 }
 self->anim_tick++;
 if (self->attack_timer > 0) self->attack_timer--;
@@ -777,7 +795,7 @@ bool valid_lock = false;
 if (fopAcM_GetGroup(locked_actor) == fopAc_ENEMY_e) {
 fopEn_enemy_c* locked_enemy = (fopEn_enemy_c*)locked_actor;
 if (!locked_enemy->checkDeadFlg()) valid_lock = true;
-} else if (is_remote_player_actor(locked_actor, link)) {
+} else if (is_twilight_essentials_remote_player(locked_actor, link)) {
 valid_lock = true;
 }
 if (valid_lock && targets.count < MAX_TARGETS) {
@@ -862,7 +880,13 @@ link->seStartSystem(Z2SE_HIT_SWORD);
 if (enemy->health == 0) enemy->onDownFlg();
 }
 }
-} else if (is_remote_player_actor(target, link)) {
+} else if (is_twilight_essentials_remote_player(target, link)) {
+// Aplica dano, knockback e hit-mark compatíveis com o Twilight Essentials PvP
+if (target->health > 0) {
+target->health = std::max(0, (int)target->health - move_damage);
+}
+target->speedF = (self->current_move == MOVE_SHIELD_BASH) ? -22.0f : -18.0f;
+target->speed.y = 13.0f;
 dComIfGp_setHitMark(self->current_move == MOVE_SHIELD_BASH ? 2 : 1, target, &hit_pos, &self->shape_angle, nullptr, 0);
 link->seStartSystem(self->current_move == MOVE_SHIELD_BASH ? Z2SE_HIT_METAL_WEAPON : Z2SE_HIT_SWORD);
 }
@@ -1017,6 +1041,8 @@ self->body_model->calc();
 cXyz body_center{self->current.pos.x, self->current.pos.y + 70.0f, self->current.pos.z};
 self->tg_sph.SetC(body_center);
 dComIfG_Ccsp()->Set(&self->tg_sph);
+// Esfera de colisao fisica AT para acionar reacoes de golpe/animacao de dano no Twilight Essentials e inimigos
+// Nunca ativa se o dono local estiver no alcance frontal do golpe
 float dist_to_owner = fopAcM_searchActorDistanceXZ(self, link);
 if (self->playing_attack_anim && self->attack_timer > CLONE_ATTACK_COOLDOWN - 26 && dist_to_owner > 140.0f) {
 cXyz sword_hit_pos{
@@ -1040,9 +1066,10 @@ return 1;
 }
 static int clone_actor_draw(void* ptr) {
 DarkCloneActor* self = (DarkCloneActor*)ptr;
+fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_NOEXEC_e | fopAcStts_NODRAW_e);
 J3DModel* master = self->skel_model ? self->skel_model : self->body_model;
 if (!master || !master->getModelData()) return 1;
-g_env_light.settingTevStruct(16, &self->current.pos, &self->tevStr);
+g_env_light.settingTevStruct(0, &self->current.pos, &self->tevStr);
 u16 master_jnum = master->getModelData()->getJointNum();
 MtxP head_mtx = (self->jnt_head < master_jnum) ? master->getAnmMtx(self->jnt_head) : nullptr;
 MtxP pod_mtx  = (self->jnt_pod < master_jnum) ? master->getAnmMtx(self->jnt_pod) : nullptr;
@@ -1050,24 +1077,22 @@ MtxP back_mtx = (self->jnt_back < master_jnum) ? master->getAnmMtx(self->jnt_bac
 MtxP wl_mtx   = (self->jnt_weapon_l < master_jnum) ? master->getAnmMtx(self->jnt_weapon_l) : nullptr;
 MtxP shd_mtx  = (self->jnt_shield_arm < master_jnum) ? master->getAnmMtx(self->jnt_shield_arm) : nullptr;
 g_env_light.setLightTevColorType_MAJI(master, &self->tevStr);
-mDoExt_modelEntryDL(master);
+mDoExt_modelUpdateDL(master);
 if (self->body_model && self->body_model != master && self->body_model->getModelData()) {
 if (self->body_model->getModelData()->getJointNum() == master_jnum) {
 g_env_light.setLightTevColorType_MAJI(self->body_model, &self->tevStr);
-mDoExt_modelEntryDL(self->body_model);
+mDoExt_modelUpdateDL(self->body_model);
 }
 }
 if (self->head_model && head_mtx) {
 self->head_model->setBaseTRMtx(head_mtx);
-self->head_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->head_model, &self->tevStr);
-mDoExt_modelEntryDL(self->head_model);
+mDoExt_modelUpdateDL(self->head_model);
 }
 if (self->face_model && head_mtx) {
 self->face_model->setBaseTRMtx(head_mtx);
-self->face_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->face_model, &self->tevStr);
-mDoExt_modelEntryDL(self->face_model);
+mDoExt_modelUpdateDL(self->face_model);
 }
 dKy_tevstr_c w_tev = self->tevStr;
 w_tev.AmbCol.r = 14; w_tev.AmbCol.g = 14; w_tev.AmbCol.b = 22;
@@ -1079,9 +1104,8 @@ mDoMtx_stack_c::transM(6.0f, 18.0f, -11.0f);
 mDoMtx_stack_c::ZXYrotM(0, -16384, -22500);
 }
 self->sheath_model->setBaseTRMtx(mDoMtx_stack_c::get());
-self->sheath_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sheath_model, &w_tev);
-mDoExt_modelEntryDL(self->sheath_model);
+mDoExt_modelUpdateDL(self->sheath_model);
 }
 bool show_in_hand = self->weapons_drawn;
 if (self->playing_equip_anim && self->equip_transition_timer > 13) {
@@ -1094,9 +1118,8 @@ if (!self->has_dedicated_weapon_l) {
 mDoMtx_stack_c::ZXYrotM(0, 16384, 0);
 }
 self->sword_model->setBaseTRMtx(mDoMtx_stack_c::get());
-self->sword_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
-mDoExt_modelEntryDL(self->sword_model);
+mDoExt_modelUpdateDL(self->sword_model);
 }
 if (self->shield_model && shd_mtx) {
 mDoMtx_stack_c::copy(shd_mtx);
@@ -1105,12 +1128,10 @@ mDoMtx_stack_c::transM(8.0f, 0.0f, -6.0f);
 mDoMtx_stack_c::ZXYrotM(16384, 32768, 0);
 }
 self->shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
-self->shield_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
-mDoExt_modelEntryDL(self->shield_model);
+mDoExt_modelUpdateDL(self->shield_model);
 }
 } else {
-// Espada travada na posicao exata do ultimo frame de putboth.bck (onde a mao encaixa a espada na bainha)
 if (self->sword_model && pod_mtx) {
 if (g_has_captured_sheathe_pose) {
 Mtx final_sw_mtx;
@@ -1120,11 +1141,9 @@ self->sword_model->setBaseTRMtx(final_sw_mtx);
 mDoMtx_stack_c::copy(pod_mtx);
 self->sword_model->setBaseTRMtx(mDoMtx_stack_c::get());
 }
-self->sword_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
-mDoExt_modelEntryDL(self->sword_model);
+mDoExt_modelUpdateDL(self->sword_model);
 }
-// Escudo travado na posicao exata do ultimo frame de putboth.bck (onde o braco coloca o escudo nas costas)
 if (self->shield_model && back_mtx) {
 if (g_has_captured_sheathe_pose) {
 Mtx final_sh_mtx;
@@ -1136,15 +1155,22 @@ mDoMtx_stack_c::transM(0.0f, 12.0f, -12.0f);
 mDoMtx_stack_c::ZXYrotM(0, 32768, 0);
 self->shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
 }
-self->shield_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
-mDoExt_modelEntryDL(self->shield_model);
+mDoExt_modelUpdateDL(self->shield_model);
 }
 }
 return 1;
 }
 static void spawn_real_clone_actor(daAlink_c* link) {
-if (!svc_actor || g_clone_profile == 0 || !g_global_arc_loaded) return;
+if (!svc_actor || g_clone_profile == 0) return;
+if (!g_global_arc_loaded) {
+int res_state = dComIfG_resLoad(&g_global_res_phase, CUSTOM_ARC_NAME);
+if (res_state == cPhs_COMPLEATE_e) {
+g_global_arc_loaded = true;
+} else {
+return;
+}
+}
 int slot = -1;
 for (int i = 0; i < MAX_CLONES; ++i) {
 if (g_clone_ids[i] == 0 || fopAcM_SearchByID(g_clone_ids[i]) == nullptr) {
