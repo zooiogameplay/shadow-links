@@ -558,13 +558,9 @@ static int clone_actor_create(void* ptr) {
     }
 
     if (g_global_arc_loaded) {
-        if (fopAcM_entrySolidHeap(self, clone_create_heap, 0xC0000)) {
+        if (fopAcM_entrySolidHeap(self, clone_create_heap, 0x0)) {
             self->models_initialized = (self->skel_model != nullptr || self->body_model != nullptr);
         }
-    }
-
-    if (!self->models_initialized) {
-        return cPhs_ERROR_e;
     }
 
     return cPhs_COMPLEATE_e;
@@ -639,19 +635,14 @@ static CloneMoveType choose_clone_technique(int unlocked_skills) {
     return MOVE_JUMP_STRIKE;
 }
 
-// Identifica jogadores remotos do Twilight Essentials / multiplayer no mapa
 static bool is_twilight_essentials_remote_player(fopAc_ac_c* actor, daAlink_c* local_link) {
     if (!actor || !local_link || actor == local_link) return false;
     if (is_actor_one_of_our_clones(actor)) return false;
 
-    // 1. Mesmo profile de jogador (daAlink_c)
     if (fopAcM_GetName(actor) == fopAcM_GetName(local_link)) return true;
 
-    // 2. Atores de jogador remoto registrados pelo Twilight Essentials (fopAc_ACTOR_e com colisao/attention ativa ou nome de player)
     if (fopAcM_GetGroup(actor) == fopAc_ACTOR_e && fopAcM_GetRoomNo(actor) == fopAcM_GetRoomNo(local_link)) {
-        // Verifica se possui flag de dano/alvo ou attention habilitada como personagem jogavel remoto
         if (actor->attention_info.flags != 0 || actor->health > 0) {
-            // Filtra objetos estaticos/NPCs comuns: jogadores remotos tem velocidade/angulo dinamico e altura de personagem
             float height_diff = std::abs(actor->eyePos.y - actor->current.pos.y);
             if (height_diff > 60.0f && height_diff < 220.0f) {
                 return true;
@@ -689,18 +680,21 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
     return nullptr;
 }
 
-static void process_clone_incoming_hits(DarkCloneActor* self, daAlink_c* local_link) {if (!self->tg_sph.ChkTgHit()) return;
-fopAc_ac_c* attacker = self->tg_sph.GetTgHitAc();
-cCcD_Obj* hit_obj = self->tg_sph.GetTgHitObj();
-self->tg_sph.ClrTgHit();
-if (attacker == local_link || is_actor_one_of_our_clones(attacker)) {
-return;
-}
-fopAc_ac_c* hit_owner = attacker ? attacker : (hit_obj ? hit_obj->GetAc() : nullptr);
-if (!hit_owner || hit_owner == local_link || is_actor_one_of_our_clones(hit_owner)) {
-return;
-}
-if (self->hurt_cooldown > 0 || self->knockdown_timer > 0 || self->getup_timer > 0) return;
+static void process_clone_incoming_hits(DarkCloneActor* self, daAlink_c* local_link) {
+    if (!self->tg_sph.ChkTgHit()) return;
+
+    fopAc_ac_c* attacker = self->tg_sph.GetTgHitAc();
+    cCcD_Obj* hit_obj = self->tg_sph.GetTgHitObj();
+    self->tg_sph.ClrTgHit();
+
+    if (attacker == local_link || is_actor_one_of_our_clones(attacker)) {
+        return;
+    }
+
+    fopAc_ac_c* hit_owner = attacker ? attacker : (hit_obj ? hit_obj->GetAc() : nullptr);
+    if (!hit_owner || hit_owner == local_link || is_actor_one_of_our_clones(hit_owner)) {
+        return;
+    }if (self->hurt_cooldown > 0 || self->knockdown_timer > 0 || self->getup_timer > 0) return;
 s16 hit_dir = cM_atan2s(self->current.pos.x - hit_owner->current.pos.x, self->current.pos.z - hit_owner->current.pos.z);
 s16 angle_diff = (s16)(hit_dir - self->shape_angle.y);
 bool from_back = (std::abs((int)angle_diff) < 0x4000);
@@ -750,7 +744,7 @@ return 1;
 }
 fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_UNK_0x4000_e | fopAcStts_NOEXEC_e | fopAcStts_NODRAW_e);
 if (!self->models_initialized && g_global_arc_loaded) {
-if (fopAcM_entrySolidHeap(self, clone_create_heap, 0xC0000)) {
+if (fopAcM_entrySolidHeap(self, clone_create_heap, 0x0)) {
 self->models_initialized = (self->skel_model != nullptr || self->body_model != nullptr);
 }
 }
@@ -881,7 +875,6 @@ if (enemy->health == 0) enemy->onDownFlg();
 }
 }
 } else if (is_twilight_essentials_remote_player(target, link)) {
-// Aplica dano, knockback e hit-mark compatíveis com o Twilight Essentials PvP
 if (target->health > 0) {
 target->health = std::max(0, (int)target->health - move_damage);
 }
@@ -1041,8 +1034,6 @@ self->body_model->calc();
 cXyz body_center{self->current.pos.x, self->current.pos.y + 70.0f, self->current.pos.z};
 self->tg_sph.SetC(body_center);
 dComIfG_Ccsp()->Set(&self->tg_sph);
-// Esfera de colisao fisica AT para acionar reacoes de golpe/animacao de dano no Twilight Essentials e inimigos
-// Nunca ativa se o dono local estiver no alcance frontal do golpe
 float dist_to_owner = fopAcM_searchActorDistanceXZ(self, link);
 if (self->playing_attack_anim && self->attack_timer > CLONE_ATTACK_COOLDOWN - 26 && dist_to_owner > 140.0f) {
 cXyz sword_hit_pos{
@@ -1069,7 +1060,7 @@ DarkCloneActor* self = (DarkCloneActor*)ptr;
 fopAcM_OffStatus(self, fopAcStts_CULL_e | fopAcStts_NOEXEC_e | fopAcStts_NODRAW_e);
 J3DModel* master = self->skel_model ? self->skel_model : self->body_model;
 if (!master || !master->getModelData()) return 1;
-g_env_light.settingTevStruct(0, &self->current.pos, &self->tevStr);
+g_env_light.settingTevStruct(16, &self->current.pos, &self->tevStr);
 u16 master_jnum = master->getModelData()->getJointNum();
 MtxP head_mtx = (self->jnt_head < master_jnum) ? master->getAnmMtx(self->jnt_head) : nullptr;
 MtxP pod_mtx  = (self->jnt_pod < master_jnum) ? master->getAnmMtx(self->jnt_pod) : nullptr;
@@ -1077,22 +1068,24 @@ MtxP back_mtx = (self->jnt_back < master_jnum) ? master->getAnmMtx(self->jnt_bac
 MtxP wl_mtx   = (self->jnt_weapon_l < master_jnum) ? master->getAnmMtx(self->jnt_weapon_l) : nullptr;
 MtxP shd_mtx  = (self->jnt_shield_arm < master_jnum) ? master->getAnmMtx(self->jnt_shield_arm) : nullptr;
 g_env_light.setLightTevColorType_MAJI(master, &self->tevStr);
-mDoExt_modelUpdateDL(master);
+mDoExt_modelEntryDL(master);
 if (self->body_model && self->body_model != master && self->body_model->getModelData()) {
 if (self->body_model->getModelData()->getJointNum() == master_jnum) {
 g_env_light.setLightTevColorType_MAJI(self->body_model, &self->tevStr);
-mDoExt_modelUpdateDL(self->body_model);
+mDoExt_modelEntryDL(self->body_model);
 }
 }
 if (self->head_model && head_mtx) {
 self->head_model->setBaseTRMtx(head_mtx);
+self->head_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->head_model, &self->tevStr);
-mDoExt_modelUpdateDL(self->head_model);
+mDoExt_modelEntryDL(self->head_model);
 }
 if (self->face_model && head_mtx) {
 self->face_model->setBaseTRMtx(head_mtx);
+self->face_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->face_model, &self->tevStr);
-mDoExt_modelUpdateDL(self->face_model);
+mDoExt_modelEntryDL(self->face_model);
 }
 dKy_tevstr_c w_tev = self->tevStr;
 w_tev.AmbCol.r = 14; w_tev.AmbCol.g = 14; w_tev.AmbCol.b = 22;
@@ -1104,8 +1097,9 @@ mDoMtx_stack_c::transM(6.0f, 18.0f, -11.0f);
 mDoMtx_stack_c::ZXYrotM(0, -16384, -22500);
 }
 self->sheath_model->setBaseTRMtx(mDoMtx_stack_c::get());
+self->sheath_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sheath_model, &w_tev);
-mDoExt_modelUpdateDL(self->sheath_model);
+mDoExt_modelEntryDL(self->sheath_model);
 }
 bool show_in_hand = self->weapons_drawn;
 if (self->playing_equip_anim && self->equip_transition_timer > 13) {
@@ -1118,8 +1112,9 @@ if (!self->has_dedicated_weapon_l) {
 mDoMtx_stack_c::ZXYrotM(0, 16384, 0);
 }
 self->sword_model->setBaseTRMtx(mDoMtx_stack_c::get());
+self->sword_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
-mDoExt_modelUpdateDL(self->sword_model);
+mDoExt_modelEntryDL(self->sword_model);
 }
 if (self->shield_model && shd_mtx) {
 mDoMtx_stack_c::copy(shd_mtx);
@@ -1128,8 +1123,9 @@ mDoMtx_stack_c::transM(8.0f, 0.0f, -6.0f);
 mDoMtx_stack_c::ZXYrotM(16384, 32768, 0);
 }
 self->shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
+self->shield_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
-mDoExt_modelUpdateDL(self->shield_model);
+mDoExt_modelEntryDL(self->shield_model);
 }
 } else {
 if (self->sword_model && pod_mtx) {
@@ -1141,8 +1137,9 @@ self->sword_model->setBaseTRMtx(final_sw_mtx);
 mDoMtx_stack_c::copy(pod_mtx);
 self->sword_model->setBaseTRMtx(mDoMtx_stack_c::get());
 }
+self->sword_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
-mDoExt_modelUpdateDL(self->sword_model);
+mDoExt_modelEntryDL(self->sword_model);
 }
 if (self->shield_model && back_mtx) {
 if (g_has_captured_sheathe_pose) {
@@ -1155,8 +1152,9 @@ mDoMtx_stack_c::transM(0.0f, 12.0f, -12.0f);
 mDoMtx_stack_c::ZXYrotM(0, 32768, 0);
 self->shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
 }
+self->shield_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
-mDoExt_modelUpdateDL(self->shield_model);
+mDoExt_modelEntryDL(self->shield_model);
 }
 }
 return 1;
