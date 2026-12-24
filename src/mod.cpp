@@ -200,11 +200,11 @@ static int find_joint_index_by_name(J3DModelData* md, const char* target_name) {
 
 static void sample_link_sheathed_weapon_matrices(daAlink_c* link) {
     if (!link || g_has_cached_link_sheathed_mtx) return;
-    if (link->getEquipItem() == dItemNo_SWORD_e || link->getEquipItem() == dItemNo_MASTER_SWORD_e || link->getEquipItem() == dItemNo_LIGHT_SWORD_e) {
+    if (link->mEquipItem == dItemNo_SWORD_e || link->mEquipItem == dItemNo_MASTER_SWORD_e || link->mEquipItem == dItemNo_LIGHT_SWORD_e) {
         return;
     }
 
-    J3DModel* link_mdl = link->getModel();
+    J3DModel* link_mdl = link->mpLinkModel;
     if (!link_mdl || !link_mdl->getModelData()) return;
 
     J3DModelData* md = link_mdl->getModelData();
@@ -215,8 +215,8 @@ static void sample_link_sheathed_weapon_matrices(daAlink_c* link) {
 
     MtxP link_pod_mtx = link_mdl->getAnmMtx((u16)idx_pod);
     MtxP link_back_mtx = link_mdl->getAnmMtx((u16)idx_back);
-    MtxP link_sw_mtx = link->getSwordMtx();
-    MtxP link_sh_mtx = link->getShieldMtx();
+    MtxP link_sw_mtx = link->mpSwModel ? link->mpSwModel->getBaseTRMtx() : nullptr;
+    MtxP link_sh_mtx = link->mpShieldModel ? link->mpShieldModel->getBaseTRMtx() : nullptr;
 
     if (link_pod_mtx && link_back_mtx && link_sw_mtx && link_sh_mtx) {
         Mtx inv_pod, inv_back;
@@ -321,7 +321,7 @@ static void resolve_clone_skeleton_joints(DarkCloneActor* self) {
     }
 
     int idx_shd_back = find_joint_index_by_name(md, "back");
-    if (idx_shd_back < 0) idx_shd_back = find_joint_index_by_name(md, "shieldBack");
+if (idx_shd_back < 0) idx_shd_back = find_joint_index_by_name(md, "shieldBack");
 if (idx_shd_back >= 0 && idx_shd_back < jnum) {
 self->jnt_shield_back = (u16)idx_shd_back;
 self->has_dedicated_shield_back = true;
@@ -563,7 +563,6 @@ static int get_link_exact_sword_damage() {
 }
 
 static int calculate_clone_move_damage(CloneMoveType move, int base_sword_damage) {
-    // Golpes especiais (Hidden Skills) causam o DOBRO (2x) do dano que ja davam antes
     switch (move) {
         case MOVE_ENDING_BLOW:
         case MOVE_BACK_SLICE:
@@ -620,8 +619,7 @@ static CloneMoveType choose_clone_technique(int unlocked_skills) {
 static bool is_remote_player_actor(fopAc_ac_c* actor, daAlink_c* local_link) {
     if (!actor || !local_link || actor == local_link) return false;
     if (is_actor_one_of_our_clones(actor)) return false;
-    if (fopAcM_GetName(actor) == fopAcM_GetName(local_link)) return true;
-    return false;
+    return fopAcM_GetName(actor) == fopAcM_GetName(local_link);
 }
 
 static void* collect_targets_cb(void* actor_ptr, void* data) {
@@ -638,7 +636,6 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
     TargetList* list = (TargetList*)data;
     if (list->count >= MAX_TARGETS) return nullptr;
 
-    // 1. Inimigos PvE normais
     if (fopAcM_GetGroup(actor) == fopAc_ENEMY_e) {
         fopEn_enemy_c* enemy = (fopEn_enemy_c*)actor;
         if (enemy->health > 0 && !enemy->checkDeadFlg()) {
@@ -647,7 +644,6 @@ static void* collect_targets_cb(void* actor_ptr, void* data) {
         return nullptr;
     }
 
-    // 2. Outros jogadores no modo Online (PvP)
     if (is_remote_player_actor(actor, local_link)) {
         list->items[list->count++] = actor;
     }
@@ -661,12 +657,10 @@ static void process_clone_incoming_hits(DarkCloneActor* self, daAlink_c* local_l
     cCcD_Obj* hit_obj = self->tg_sph.GetTgHitObj();
     self->tg_sph.ClrTgHit();
 
-    // Ignora apenas golpes do proprio dono do clone ou de outro clone irmao
     if (attacker == local_link || is_actor_one_of_our_clones(attacker)) {
         return;
     }
 
-    // Se attacker for nulo mas houver hit_obj vindo de outro player remoto, ainda processa o hit
     fopAc_ac_c* hit_owner = attacker ? attacker : (hit_obj ? hit_obj->GetAc() : nullptr);
     if (!hit_owner || hit_owner == local_link || is_actor_one_of_our_clones(hit_owner)) {
         return;
@@ -681,18 +675,20 @@ static void process_clone_incoming_hits(DarkCloneActor* self, daAlink_c* local_l
     if (self->is_guarding && self->weapons_drawn && !from_back) {
         self->hurt_cooldown = 14;
         self->guard_hit_timer = 14;
-        self->knockback_speed = 9.0f;self->knockback_yaw = hit_dir;
-if (local_link) local_link->seStartSystem(Z2SE_HIT_SHIELD_ATTACK);
-return;
-}
-int incoming_dmg = 4;
-if (hit_obj && hit_obj->GetAtAtp() > 0) {
-incoming_dmg = hit_obj->GetAtAtp() * 2;
-}
-self->hp = std::max(0, self->hp - incoming_dmg);
-self->attack_timer = 0;
-self->playing_attack_anim = false;
-self->playing_equip_anim = false;
+        self->knockback_speed = 9.0f;
+        self->knockback_yaw = hit_dir;
+        if (local_link) local_link->seStartSystem(Z2SE_HIT_SHIELD_ATTACK);
+        return;
+    }
+
+    int incoming_dmg = 4;
+    if (hit_obj && hit_obj->GetAtAtp() > 0) {
+        incoming_dmg = hit_obj->GetAtAtp() * 2;
+    }
+
+    self->hp = std::max(0, self->hp - incoming_dmg);
+    self->attack_timer = 0;
+    self->playing_attack_anim = false;self->playing_equip_anim = false;
 self->is_guarding = false;
 self->hit_from_back = from_back;
 self->knockback_yaw = hit_dir;
@@ -853,7 +849,6 @@ if (enemy->health == 0) enemy->onDownFlg();
 }
 }
 } else if (is_remote_player_actor(target, link)) {
-// Feedback visual e sonoro imediato no PvP online (a colisao real ocorre via at_sph)
 dComIfGp_setHitMark(self->current_move == MOVE_SHIELD_BASH ? 2 : 1, target, &hit_pos, &self->shape_angle, nullptr, 0);
 link->seStartSystem(self->current_move == MOVE_SHIELD_BASH ? Z2SE_HIT_METAL_WEAPON : Z2SE_HIT_SWORD);
 }
@@ -990,8 +985,7 @@ Mtx base_mtx;
 cMtx_copy(mDoMtx_stack_c::get(), base_mtx);
 J3DModel* primary_body = self->skel_model ? self->skel_model : self->body_model;
 if (primary_body && primary_body->getModelData()) {
-primary_body->setBaseTRMtx(base
-_mtx);
+primary_body->setBaseTRMtx(base_mtx);
 if (self->bck_ready) self->bck_anm.entry(primary_body->getModelData());
 primary_body->calc();
 if (self->bck_ready) self->bck_anm.remove(primary_body->getModelData());
@@ -1008,14 +1002,14 @@ self->body_model->calc();
 }
 cXyz body_center{self->current.pos.x, self->current.pos.y + 70.0f, self->current.pos.z};
 self->tg_sph.SetC(body_center);
-dComIfG_Ccsp()->Set(&self->tg_sph);
+dComIfG_Ccsp()->Set(&self->tg_sph
+);
 if (self->playing_attack_anim && self->attack_timer > CLONE_ATTACK_COOLDOWN - 26) {
 cXyz sword_hit_pos{
 self->current.pos.x + cM_ssin(self->shape_angle.y) * 95.0f,
 self->current.pos.y + 75.0f,
 self->current.pos.z + cM_scos(self->shape_angle.y) * 95.0f
 };
-// Aplica o dano calculado (2x/4x nas tecnicas especiais) na esfera de colisao fisica (atinge inimigos e players online)
 self->at_sph.SetAtAtp(move_damage);
 self->at_sph.SetAtType(self->current_move == MOVE_SHIELD_BASH ? AT_TYPE_SHIELD_ATTACK : (AT_TYPE_NORMAL_SWORD | AT_TYPE_UNK));
 self->at_sph.SetAtSpl(self->current_move != MOVE_BASIC_SLASH ? dCcG_At_Spl_UNK_1 : dCcG_At_Spl_UNK_0);
