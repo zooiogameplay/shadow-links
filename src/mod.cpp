@@ -685,7 +685,8 @@ self->sheathe_countdown = random_sheathe_frames();
 fopAc_ac_c* target = targets.items[self->slot_index % targets.count];
 float dx = target->current.pos.x - self->current.pos.x;
 float dz = target->current.pos.z - self->current.pos.z;
-float dist = std::sqrt(dx * dx + dz * dz);s16 desired_yaw = cM_atan2s(dx, dz);
+float dist = std::sqrt(dx * dx + dz * dz);
+s16 desired_yaw = cM_atan2s(dx, dz);
 cLib_addCalcAngleS(&self->shape_angle.y, desired_yaw, 4, 0x1600, 0x180);
 self->current.angle.y = self->shape_angle.y;
 if (fopAcM_GetGroup(target) == fopAc_ENEMY_e) {
@@ -853,8 +854,7 @@ set_clone_anim_state(self, self->weapons_drawn ? ANIM_RUN_ARMED : ANIM_RUN_UNARM
 }
 } else {
 set_clone_anim_state(self, self->weapons_drawn ? ANIM_IDLE_ARMED : ANIM_IDLE_UNARMED, 1.0f, J3DFrameCtrl::EMode_LOOP);
-}
-self->bck_anm.play();
+}self->bck_anm.play();
 } else {
 if (self->attack_timer <= 12) self->playing_attack_anim = false;
 if (self->equip_transition_timer == 0) self->playing_equip_anim = false;
@@ -919,7 +919,6 @@ MtxP head_mtx = (self->jnt_head < master_jnum) ? master->getAnmMtx(self->jnt_hea
 MtxP pod_mtx  = (self->jnt_pod < master_jnum) ? master->getAnmMtx(self->jnt_pod) : nullptr;
 MtxP wl_mtx   = (self->jnt_weapon_l < master_jnum) ? master->getAnmMtx(self->jnt_weapon_l) : nullptr;
 MtxP shd_mtx  = (self->jnt_shield_arm < master_jnum) ? master->getAnmMtx(self->jnt_shield_arm) : nullptr;
-MtxP shb_mtx  = (self->jnt_shield_back < master_jnum) ? master->getAnmMtx(self->jnt_shield_back) : nullptr;
 g_env_light.setLightTevColorType_MAJI(master, &self->tevStr);
 mDoExt_modelEntryDL(master);
 if (self->body_model && self->body_model != master && self->body_model->getModelData()) {
@@ -996,7 +995,7 @@ self->sword_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->sword_model, &w_tev);
 mDoExt_modelEntryDL(self->sword_model);
 }
-// Escudo guardado nas costas alinhado por cima da bainha ('pod_mtx')
+// Escudo guardado nas costas sobre a bainha: girado 90 graus anti-horario (+16384 em Z) e com o brasao virado para fora (-16384 em X)
 if (self->shield_model && pod_mtx) {
 mDoMtx_stack_c::copy(pod_mtx);
 if (!self->has_dedicated_pod) {
@@ -1004,17 +1003,13 @@ mDoMtx_stack_c::transM(0.0f, 10.0f, -14.0f);
 mDoMtx_stack_c::ZXYrotM(-16384, 0, 16384);
 } else {
 mDoMtx_stack_c::transM(0.0f, 8.0f, -8.0f);
-mDoMtx_stack_c::ZXYrotM(16384, 32768, 0);
+mDoMtx_stack_c::ZXYrotM(-16384, 0, 16384);
 }
 self->shield_model->setBaseTRMtx(mDoMtx_stack_c::get());
 self->shield_model->calc();
 g_env_light.setLightTevColorType_MAJI(self->shield_model, &w_tev);
 mDoExt_modelEntryDL(self->shield_model);
 }
-}
-daAlink_c* link = daAlink_getAlinkActorClass();
-if (link) {
-g_env_light.settingTevStruct(0, &link->current.pos, &link->tevStr);
 }
 return 1;
 }
@@ -1065,7 +1060,7 @@ ActorProfileDesc desc{};
 std::memcpy((char*)desc.name, "DkClone", 8);
 desc.priority_group = 8;
 desc.process_size = sizeof(DarkCloneActor);
-desc.draw_priority = 0x180;
+desc.draw_priority = 0x250;
 desc.status = 0;
 desc.group = fopAc_ACTOR_e;
 desc.cull_type = 0;
